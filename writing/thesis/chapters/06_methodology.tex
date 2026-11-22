@@ -25,15 +25,17 @@ to the analytical benchmark function or its known optimum.
 After the optimizer terminates, the surrounding synthesis framework evaluates
 the returned solution using the clean objective. This separation is deliberate.
 The stochastic objective defines the information available to the inner
-optimization procedure, whereas the clean objective provides a consistent measure of the
-returned solution for the outer selection process. The clean objective is
-therefore available to the synthesis framework but not to the generated
-optimizer while it performs its search.
+optimization procedure, whereas the clean objective provides a consistent
+measure of the returned solution for outer selection. The clean objective is
+available to the synthesis framework but not to the generated optimizer
+during its search.
 
-The framework generates, validates, executes, and assesses candidate
-programs, then uses selection and feedback to guide subsequent generations.
-After synthesis, selected champions undergo independent benchmarking and
-comparison with established optimizers.
+The procedure has two stages: algorithm synthesis and independent
+benchmarking. First, the fitness model and prompt configuration are specified.
+The LLM generates candidate programs, which are validated, executed, and
+assessed before selection and feedback guide subsequent generations. After
+synthesis, the retained programs are benchmarked on different problem
+instances and compared with established optimizers without further modification.
 
 Figure~\ref{fig:methodology_architecture} summarizes the complete methodology.
 It should be read as a high-level system overview rather than as a
@@ -55,15 +57,12 @@ loop.
     \label{fig:methodology_architecture}
 \end{figure}
 
-For reproducibility, the methodology distinguishes between the logical
-components of the synthesis framework and their experimental configuration.
-The logical components define how objective values are exposed to generated
-optimizers, how candidates are generated and validated, how programs are
-executed, how candidate quality is measured, and how the evolutionary state
-is updated. Quantities such as the number of generations, synthesis budget,
-model variant, benchmark functions, dimensions, noise levels, execution
-limits, and benchmark repetitions are experimental parameters and are
-specified in Chapter~\ref{chap:experiments}.
+This chapter defines the evaluation interfaces, prompts, candidate-processing
+procedure, evolutionary selection, and performance measures. The concrete
+experimental settings---including model variants, benchmark problems and
+instances, dimensions, noise levels, generation counts, budgets, runtime
+limits, random seeds, and benchmark repetitions---are reported in
+Chapter~\ref{chap:experiments}.
 
 
 %==============================================================================
@@ -71,18 +70,11 @@ specified in Chapter~\ref{chap:experiments}.
 \label{sec:problem_evaluation_setup}
 %==============================================================================
 
-The generated optimizer interacts with the optimization problem only through
-the objective interface provided by the evaluation framework. This interface
-determines the fitness value observed by the optimizer for each queried
-solution. In the deterministic setting, this value corresponds to the clean
-objective. In the stochastic setting, the returned fitness additionally
-contains a random component.
-
-The purpose of this design is to study how generated optimization algorithms
-behave when the fitness information available during search is uncertain
-without changing the underlying optimization problem itself. Stochasticity is
-therefore introduced at the objective interface rather than by modifying the
-generated optimization algorithm.
+The objective interface determines the fitness value returned to a generated
+optimizer for each queried solution. These values are clean in the
+deterministic setting and contain a random component in the stochastic
+setting. Stochasticity is introduced through this interface without
+modifying the underlying benchmark function or the generated algorithm.
 
 
 %------------------------------------------------------------------------------
@@ -139,8 +131,8 @@ x_i \sim \mathcal{U}(\mathrm{lb},\mathrm{ub}),
 \qquad i = 1,\ldots,N.
 \end{equation}
 
-For $N\geq1$, the mean absolute difference between the sampled clean objective values and
-the known optimum is then calculated as
+For $N\geq1$, the mean absolute difference between the sampled clean
+objective values and the known optimum is calculated as
 
 \begin{equation}
 s_{\mathrm{landscape}}
@@ -459,81 +451,544 @@ variation can alter the observed ranking of candidate points.
     \label{fig:f21_noise_distortion}
 \end{figure}
 
-The comparison does not imply that the homoscedastic formulation is generally
-incorrect. The two models represent different assumptions about stochastic
-fitness. The homoscedastic formulation assumes a constant absolute noise scale
-within a calibrated problem. The heteroscedastic formulation assumes that the
-magnitude of the stochastic perturbation changes with the remaining objective
-error.
+The two models represent different assumptions about stochastic fitness.
+The homoscedastic model applies a constant absolute noise scale within a
+calibrated problem, whereas the heteroscedastic model scales the perturbation
+with the clean optimality gap. The latter is used in this thesis: for a
+nonzero gap, the relative standard deviation is $\sigma$. This controlled
+model is not intended to represent every source of real-world noise.
 
-The heteroscedastic formulation is selected for the stochastic experiments in
-this thesis because the intended experimental setup uses perturbations whose absolute scale
-decreases with the clean optimality gap. At a fixed positive $\sigma$, the
-standard deviation relative to a nonzero gap remains $\sigma$.
 
-The study does not assume that this formulation represents every possible
-real-world source of noise. It defines the stochastic evaluation environment
-under which the generated algorithms are synthesized and evaluated.
+%==============================================================================
+\section{Prompt Design}
+\label{sec:prompt_design}
+%==============================================================================
 
+\subsection{Prompt Architecture}
+
+Before the synthesis loop begins, the framework constructs the prompt used
+to generate candidate algorithms. The prompt has three components:
+\texttt{TASK}, \texttt{EXAMPLE}, and \texttt{FORMAT}, assembled in this order:
+
+\begin{verbatim}
+TASK
+EXAMPLE
+FORMAT
+\end{verbatim}
+
+The exact prompt text is included here because it defines the program
+contract and the information available during generation. The \texttt{EXAMPLE}
+and \texttt{FORMAT} components remain fixed across synthesis conditions. The \texttt{TASK} component is assembled for each
+condition from a common task layout, one selected environment-information
+block, and one selected strategy scaffold. Thus, the environment and strategy
+variants form the variable content within \texttt{TASK}.
+
+The environment-information design is organized hierarchically. At the first
+level, a condition is either \textsc{Implicit} or \textsc{Explicit}.
+
+In the \textsc{Implicit} condition, the prompt informs the model only that
+repeated evaluations of the same point may differ. It does not explicitly
+identify the evaluation environment as stochastic and does not describe the
+source or magnitude of the variation.
+
+The \textsc{Explicit} branch is divided into two settings. The
+\textsc{Explicit--Clean} condition states directly that the objective is
+deterministic. The \textsc{Explicit--Noisy} condition states directly that
+the objective is stochastic and that repeated evaluations can differ because
+of random variation.
+
+Each of these three resulting environment-information conditions is combined
+with one of four strategy scaffolds:
+
+\begin{itemize}
+    \item \textsc{Baseline},
+    \item \textsc{Vectorization},
+    \item \textsc{Guided},
+    \item \textsc{Thinking}.
+\end{itemize}
+
+The design therefore contains four \textsc{Implicit} configurations, four
+\textsc{Explicit--Clean} configurations, and four
+\textsc{Explicit--Noisy} configurations, resulting in twelve prompt
+conditions.
+
+Figure~\ref{fig:prompt_architecture} summarizes the prompt architecture.
+
+\begin{figure}[htbp]
+    \centering
+
+    \resizebox{\textwidth}{!}{%
+        \input{figures/prompt_architecture}
+    }
+
+    \caption[Synthesis prompt composition]{\textbf{Synthesis prompt composition.} The \texttt{EXAMPLE} and
+    \texttt{FORMAT} components are invariant. For each synthesis condition,
+    the \texttt{TASK} prompt combines the common task layout with one selected
+    environment-information block and one strategy scaffold. The environment
+    choices are \textsc{Implicit}, \textsc{Explicit--Clean}, and
+    \textsc{Explicit--Noisy}; the strategy choices are \textsc{Baseline},
+    \textsc{Thinking}, \textsc{Vectorization}, and \textsc{Guided}. Their
+    combinations produce twelve \texttt{TASK} variants, each assembled with
+    the same \texttt{EXAMPLE} and \texttt{FORMAT}.}
+
+    \label{fig:prompt_architecture}
+\end{figure}
+
+
+%..............................................................................
+\subsection{Prompt Components}
+
+\subsubsection{FORMAT Component}
+%..............................................................................
+
+The common \texttt{FORMAT} component defines how the LLM must return the
+generated algorithm. Its complete content is:
+
+\begin{verbatim}
+Respond with EXACTLY the following format -- no extra code blocks:
+
+Feedback: <your reasoning and description of the algorithm>
+
+Code:
+
+```python
+
+<your complete class and any required imports>
+
+```
+
+STRICT Rules -- violating any rule will cause execution failure:
+
+* There must be exactly ONE `python ... ` block in your response.
+
+* The class MUST be named exactly one word
+  (e.g., class MyOptimizer:).
+
+* __init__(self) MUST take NO extra arguments beyond self.
+
+* __init__(self) MUST have a non-empty body
+  (use pass if nothing to initialize).
+
+* The class MUST have a __call__(self, problem, budget) method.
+
+* __call__ MUST return (best_x, float(best_y)) -- a tuple of the
+  best search coordinates array and best scalar float value.
+
+* Do NOT import or call scipy.optimize
+  (e.g., scipy.optimize.minimize, differential_evolution, etc.).
+  Pre-built solver wrappers are strictly banned.
+  Write your search algorithm logic from scratch using NumPy.
+
+* Every variable you use MUST be defined before use.
+  Never reference undefined names.
+
+* Do NOT store problem or budget in __init__.
+  They are provided to __call__ directly.
+
+* Do NOT include if __name__ == '__main__': blocks.
+\end{verbatim}
+
+The output requirements are common to every generated algorithm. In
+particular, the return value always contains \texttt{best\_x} and
+\texttt{best\_y}. These values form part of the common optimizer interface
+and are therefore not repeated in environment-specific prompt components.
+
+The format also requires the optimization logic to be written directly by the
+LLM rather than delegated to a pre-built optimization solver. In particular,
+\texttt{scipy.optimize} is prohibited.
+
+%..............................................................................
+\subsubsection{EXAMPLE Component}
+%..............................................................................
+
+The second invariant component is \texttt{EXAMPLE}. It provides a common code
+skeleton showing how the generated optimizer is instantiated and called:
+
+\begin{verbatim}
+Your algorithm will be instantiated and called as follows:
+
+optimizer = AlgorithmName()
+
+best_x, best_y = optimizer(problem, budget)
+
+You MUST use the following class skeleton -- fill in your algorithm
+logic in the marked section only.
+
+Do NOT change the class structure, method signatures,
+or return statement:
+
+import numpy as np
+
+class AlgorithmName:
+
+```
+def __init__(self):
+
+    # Add initialization state here if your algorithm needs it
+    pass
+
+def __call__(self, problem, budget):
+
+    lb = np.asarray(
+        getattr(problem, 'lower_bound', -5.0),
+        dtype=float
+    )
+
+    ub = np.asarray(
+        getattr(problem, 'upper_bound', 5.0),
+        dtype=float
+    )
+
+    dim = int(
+        getattr(
+            problem,
+            'dim',
+            len(lb) if hasattr(lb, '__len__') else 3
+        )
+    )
+
+    # Always start with a random initial point using vectorization
+
+    best_x = np.random.uniform(lb, ub, size=dim)
+
+    best_y = float(problem(best_x))
+
+    evaluations = 1
+
+    # --- YOUR ALGORITHM LOGIC BELOW ---
+
+    # Use `evaluations` to track calls.
+    # Stop when evaluations >= budget.
+
+    # BUDGET TRACKING:
+    # every call to problem(x) counts -- including calls
+    # inside min()/max(key=...) lambdas, list comprehensions,
+    # and helper functions.
+
+    # Always increment `evaluations` immediately after every
+    # problem(x) call.
+
+    # Leverage NumPy matrix vectorization across populations
+    # of shape (pop_size, dim).
+
+    # Example batch mutation:
+    # candidates = np.clip(
+    #     pop + np.random.normal(
+    #         0,
+    #         0.1,
+    #         size=(pop_size, dim)
+    #     ),
+    #     lb,
+    #     ub
+    # )
+
+    # Evaluate each candidate:
+    # for x in candidates:
+    #     y = float(problem(x))
+    #     evaluations += 1
+
+    # Compare candidates and update best_x, best_y
+    # when improvement found.
+
+    # NOTE:
+    # For noisy problems, a single raw comparison
+    # may be unreliable.
+
+    # --- YOUR ALGORITHM LOGIC ABOVE ---
+
+    # MUST return tuple:
+    # (best_x_ndarray, best_y_float)
+
+    return best_x, float(best_y)
+```
+
+\end{verbatim}
+
+The example fixes the interface, initialization pattern, access to the problem
+bounds, and evaluation counter. It also demonstrates how population-based
+operations can be represented using NumPy.
+
+It does not require a particular optimization method. The search mechanism
+remains part of the program that the LLM must design.
+
+%..............................................................................
+\subsubsection{TASK Component}
+%..............................................................................
+
+The variable part of the prompt follows a common task layout:
+
+\begin{verbatim}
+You are designing a continuous black-box optimization algorithm.
+
+The algorithm will be evaluated on the specified optimization
+problem using only calls to problem(x).
+
+Problem information:
+
+* BBOB function ID: {{ problem_id }}
+
+* Dimension: {{ dimension }}
+
+* Lower bound: {{ lower_bound }}
+
+* Upper bound: {{ upper_bound }}
+
+* Evaluation budget: {{ budget }}
+
+{{ mode_prompt }}
+
+{{ strategy_prompt }}
+
+Design an effective optimization algorithm for this setting.
+
+The algorithm must respect the provided search bounds
+and evaluation budget.
+\end{verbatim}
+
+The problem identifier, dimension, bounds, and budget are filled in by the
+synthesis system for each run. The two remaining placeholders contain the
+selected environment-information component and strategy scaffold. The
+function identifier and dimension are available during program generation;
+the generated optimizer obtains objective values only through the supplied
+interface during execution.
+
+%..............................................................................
+\subsection{Environment Information}
+%..............................................................................
+
+For the \textsc{Explicit--Clean} condition, the task states directly that the
+objective is deterministic:
+
+\begin{verbatim}
+Environment:
+
+The objective function is deterministic. Repeated evaluations at
+the same point return consistent objective values.
+
+You do not need to account for stochastic evaluation noise when
+making optimization decisions.
+\end{verbatim}
+
+For the \textsc{Implicit} condition, the model is not explicitly told whether
+the objective is noisy or deterministic. Instead, the prompt states only that
+repeated evaluations can differ:
+
+\begin{verbatim}
+Environment:
+
+The objective function may return different values when evaluated
+at the same point.
+
+No further information about the source or magnitude of this
+variation is available.
+
+Design the algorithm using only the information available through
+objective evaluations.
+\end{verbatim}
+
+For the \textsc{Explicit--Noisy} condition, stochasticity is stated directly:
+
+\begin{verbatim}
+Environment:
+
+The objective function is stochastic. Evaluating the same point
+multiple times may produce different objective values because of
+random variation.
+
+Therefore, a single objective evaluation may be an unreliable
+basis for deciding which candidate is better.
+
+Design the algorithm so that its optimization decisions account
+for this stochasticity.
+\end{verbatim}
+
+The environment-information conditions therefore differ in what the model is
+told about the objective evaluation process. The optimizer interface itself
+remains unchanged.
+These labels describe the task prompt. They do not imply that stochasticity
+remains undisclosed throughout the synthesis history: the stochastic
+feedback examples in Section~\ref{subsec:feedback_update} explicitly
+identify it when those messages are used.
+
+%..............................................................................
+\subsection{Strategy Scaffolds}
+%..............................................................................
+
+The \textsc{Baseline} condition adds no strategy-specific guidance. It
+therefore provides the least constrained version of the task and leaves the
+choice of search mechanism to the LLM.
+
+The \textsc{Vectorization} scaffold adds implementation-oriented guidance:
+
+\begin{verbatim}
+Strategy guidance:
+
+Use population-based representations where they are appropriate
+for the optimization problem.
+
+Represent multiple candidate solutions together and use NumPy
+array operations for candidate generation, transformation,
+and population updates where practical.
+
+The implementation should remain within the available evaluation
+budget.
+\end{verbatim}
+
+The intention is to encourage efficient array-based operations where useful
+without specifying a population size or particular population-update rule.
+
+The \textsc{Guided} scaffold provides more general search guidance:
+
+\begin{verbatim}
+Strategy guidance:
+
+Design the search around a clear balance between exploration and
+exploitation.
+
+Use information from previously evaluated candidate solutions to
+guide subsequent search steps.
+
+Consider maintaining and updating multiple candidate solutions
+when this supports the search strategy.
+
+Adapt the search behavior as the optimization progresses rather
+than using a fixed search step throughout the entire budget.
+
+Use the available evaluation budget deliberately, allocating
+evaluations between discovering promising regions and refining
+promising solutions.
+
+The algorithm should use objective evaluations as the primary
+source of information and should not assume access to gradients
+or internal properties of the objective function.
+\end{verbatim}
+
+Unlike a prescription for a particular optimizer, this scaffold provides
+general design considerations. The LLM remains responsible for determining
+how these ideas are implemented.
+
+The final scaffold is \textsc{Thinking}. Instead of supplying additional
+optimization rules, it asks the LLM to consider the main design decisions
+before generating the implementation:
+
+\begin{verbatim}
+Strategy guidance:
+
+Before writing the code, briefly reason about the main search
+mechanism, how candidate solutions will be generated and selected,
+and how the evaluation budget will be allocated.
+
+The implementation should directly reflect this reasoning.
+
+Keep the reasoning focused on decisions that affect the algorithm
+rather than explaining general optimization concepts.
+\end{verbatim}
+
+This scaffold requests an explicit description of design decisions before
+code generation rather than prescribing a particular optimization method.
+
+%..............................................................................
+\subsection{Prompt Configuration Summary}
+%..............................................................................
+
+The resulting prompt configurations are summarized in
+Table~\ref{tab:prompt_configuration_matrix}.
+
+\begin{table}[htbp]
+\centering
+\caption{Prompt configurations used during algorithm synthesis.}
+\label{tab:prompt_configuration_matrix}
+
+\begin{tabular}{|l|c|c|c|c|}
+    \hline
+    \textbf{Environment information}
+    & \textbf{Baseline}
+    & \textbf{Vectorization}
+    & \textbf{Guided}
+    & \textbf{Thinking} \\
+    \hline
+
+    Implicit
+    & Yes & Yes & Yes & Yes \\
+    \hline
+
+    Explicit--Clean
+    & Yes & Yes & Yes & Yes \\
+    \hline
+
+    Explicit--Noisy
+    & Yes & Yes & Yes & Yes \\
+    \hline
+\end{tabular}
+
+\end{table}
+
+For example, the \textsc{Implicit--Baseline} condition provides only the
+limited information that repeated evaluations may differ and adds no
+strategy-specific guidance.
+
+The \textsc{Explicit--Clean--Guided} condition explicitly identifies
+deterministic evaluation and adds the general search guidance.
+
+The \textsc{Explicit--Noisy--Thinking} condition explicitly identifies
+stochastic evaluation and asks the model to reason about its search design
+before implementing it.
+
+The same \texttt{FORMAT}, \texttt{EXAMPLE}, task layout, optimizer interface,
+and validation contract are used in every condition.
+
+The prompts do not prescribe the external benchmark algorithms used later in
+the thesis. Methods such as CMA-ES, Differential Evolution, and particle
+swarm optimization are used separately as reference algorithms during
+independent evaluation and are not presented to the LLM as required
+solutions.
+
+Similarly, the prompts do not impose a fixed number of repeated evaluations,
+a predetermined statistical estimator, or a fixed fraction of the evaluation
+budget for handling stochastic fitness. These choices remain part of the
+generated optimization procedure.
+
+The shared \texttt{EXAMPLE} and \texttt{FORMAT} components already contain
+guidance on array operations, noisy evaluations, and algorithm descriptions.
+The strategy scaffolds add instructions within this shared prompt structure;
+comparisons between configurations are interpreted accordingly.
+
+With the problem environment and prompt specified, the synthesis controller
+can generate, validate, and evaluate candidates as described in the next
+section.
 
 %==============================================================================
 \section{LLM-Based Algorithm Synthesis}
 \label{sec:llm_algorithm_synthesis}
 %==============================================================================
 
-The LLaMEA synthesis stage shown in
-Figure~\ref{fig:methodology_architecture} operates on a continuous black-box
-optimization task, the evaluation interface defined in the previous section,
-and a prompt configuration defining the programming contract available to the
-generated algorithm.
+The synthesis stage combines the objective interface defined in
+Section~\ref{sec:problem_evaluation_setup} with the prompt configuration
+described in Section~\ref{sec:prompt_design}. The LLM then generates
+executable optimization algorithms within this contract, following the
+evolutionary structure of LLaMEA \cite{LLaMEA2024}.
 
-The generated algorithm is represented as a Python class following the
-interface used by LLaMEA. Rather than producing one numerical solution
-directly, the model produces a complete optimization procedure. This procedure
-can contain its own initialization mechanism, population management,
-candidate-generation operators, parameter updates, internal state, and
-stopping logic.
+The LLM generates a Python class implementing an optimization procedure,
+rather than a numerical solution vector. Each candidate may define its own
+initialization, population management, candidate-generation operators,
+parameter updates, and stopping logic. Variation therefore occurs at the
+program level, allowing the LLM to change the search procedure itself. The
+surrounding framework validates and evaluates the generated program before
+deciding whether to retain it.
 
-The object being evolved is therefore not a solution vector but an executable
-optimization algorithm. The LLM can change the structure of the search
-procedure itself, including how candidate solutions are generated, how
-previous observations are used, and how the search behavior changes during
-execution.
+The synthesis framework extracts and validates the generated source,
+executes the candidate in a separate worker process, and converts its
+assessment into evolutionary feedback. During execution, the optimizer
+receives the configured objective interface and evaluation budget. Its
+returned solution is then assessed by the outer framework using the clean
+objective, as described in Section~\ref{sec:candidate_selection}.
 
-This differs from conventional evolutionary optimization, where evolutionary
-variation is typically applied directly to numerical solution
-representations. In the present setting, the LLM performs variation at the
-program level. The surrounding synthesis framework then determines whether
-the generated program is valid and whether its observed optimization behavior
-is sufficient for it to be retained.
-
-At the system level, the synthesis framework provides the interface between
-the language model, generated program, and evaluation environment. The LLM
-produces source code from the current prompt and synthesis context. The
-framework extracts this source, validates the required program contract,
-executes the candidate in isolation, evaluates the returned result, and
-converts the result into evolutionary feedback.
-
-Once a candidate has passed validation, the synthesis controller treats the
-generated optimizer as a black-box component. The optimizer receives the
-supplied problem interface and an evaluation budget and is responsible for
-constructing its own search procedure using only the information available
-through that interface.
-
-Figure~\ref{fig:llamea_synthesis_overview} shows the internal operation of the
-synthesis stage. Starting from the optimization task and current synthesis
-context, the LLM generates a candidate algorithm. The program is extracted
-and validated before execution. During execution, the optimizer interacts with
-the configured clean or stochastic objective interface.
-
-After execution terminates, the returned solution is evaluated using the clean
-objective by the outer framework. This algorithm-level diagnostic is used for
-parent--child comparison and is also incorporated into the synthesis context
-used for subsequent generations.
+Figure~\ref{fig:llamea_synthesis_overview} shows this generation,
+validation, execution, and feedback loop.
 
 \begin{figure}[htbp]
     \centering
-    \resizebox{!}{0.9\textheight}{%
+    \resizebox{!}{0.72\textheight}{%
         \input{figures/evolutionary_aad_loop}
     }
 
@@ -558,16 +1013,11 @@ The synthesis context combines the task description, information about
 previously generated candidates, the current incumbent, and evaluation
 feedback \cite{LLaMEA2024}. The history can contain candidate performance
 and execution failures, allowing the model to refine earlier approaches.
-The prompt components used in this implementation are described in
-Section~\ref{sec:prompt_design}.
+This retained information forms part of the input for the next generation.
 
-The LLM uses this context to generate a new candidate. The model can modify an
-existing algorithm or produce a substantially different search procedure.
-Changes can therefore affect the complete search strategy rather than only
-individual numerical parameters. A candidate can, for example, introduce a
-different population-update mechanism, change the balance between exploration
-and exploitation, adapt parameters during execution, or change how candidate
-solutions are generated.
+The LLM can modify an earlier algorithm or propose a different search
+procedure, changing elements such as candidate generation, population updates,
+or parameter adaptation.
 
 The first candidate that executes successfully and returns a valid solution
 establishes the initial incumbent of the synthesis run. It uses the same
@@ -606,10 +1056,9 @@ The validator checks for disallowed code patterns, including attempts to
 delegate search to prohibited external optimization solvers. These structural
 checks do not by themselves provide a complete execution sandbox.
 
-The purpose of the validator is not to restrict the model to a particular
-optimization strategy. Instead, it ensures that different generated algorithms
-are evaluated through the same interface and within the same execution
-constraints.
+The validator enforces the specified program contract without prescribing a
+particular optimization strategy. Execution requirements are checked
+separately where possible.
 
 A candidate must provide the required optimizer class, constructor, callable
 interface, and return value. The source must also be syntactically valid.
@@ -627,7 +1076,7 @@ Table~\ref{tab:validation_requirements}.
 
     \begin{tabular}{|p{0.30\textwidth}|p{0.60\textwidth}|}
         \hline
-        \textbf{Requirement} & \textbf{Validation condition} \\
+        \textbf{Requirement} & \textbf{Condition or constraint} \\
         \hline
 
         Python source &
@@ -676,15 +1125,9 @@ worker process. This reduces interference with the surrounding synthesis
 process and allows the candidate to be terminated if it exceeds the
 permitted execution time.
 
-The generated optimizer interacts with the optimization problem only through
-the objective-function interface provided to it. Under stochastic evaluation,
-it does not directly access the analytical benchmark function, the known
-optimum, or the clean diagnostic objective.
-
-From the perspective of the generated algorithm, the objective is therefore
-an externally supplied function that can be queried at candidate points. The
-optimizer must construct its search strategy from the values returned by these
-queries.
+The generated optimizer receives objective observations through the supplied
+interface. Under stochastic evaluation, neither the analytical benchmark
+function nor the known optimum or clean diagnostic values are provided to it.
 
 Execution failures are recorded rather than allowed to stop the complete
 synthesis run. Let $T_{\mathrm{exec}}$ denote the maximum permitted
@@ -715,13 +1158,10 @@ For the required return format, \texttt{best\_x} is the coordinate vector select
 \label{sec:candidate_selection}
 %==============================================================================
 
-Once a generated candidate has been executed, its result is returned to the
-outer evolutionary controller. The controller uses the clean diagnostic
-quality of the returned solution to compare the candidate with the current
-incumbent.
-
-This is a deliberate part of the methodology rather than an information
-channel available to the generated optimizer.
+After candidate execution, the outer evolutionary controller compares the
+clean optimality gap of the returned solution with the incumbent's recorded
+gap. This assessment is separate from the objective observations available
+during the generated optimizer's search.
 
 %------------------------------------------------------------------------------
 \subsection{Parent--Child Comparison}
@@ -973,506 +1413,19 @@ After a successful candidate, the consecutive-failure counter is reset. The
 activation of the meta-feedback therefore depends on the observed execution
 sequence rather than on the candidate's optimization score.
 
-In this implementation, meta-feedback is activated after
-$K_{\mathrm{fail}} = 3$ consecutive candidate failures.
+The configured value of $K_{\mathrm{fail}}$ is reported in
+Chapter~\ref{chap:experiments}.
 
 The meta-feedback deliberately does not recommend a particular optimization
 algorithm. This keeps the synthesis process separate from the external
 benchmark algorithms used later during independent evaluation.
 
 
-The feedback is retained in the synthesis history and supplied
-to the LLM with the task prompt in subsequent generations.
+Feedback is retained in the synthesis history and supplied to the LLM with
+the task prompt in subsequent generations. Once the synthesis stopping
+criterion is reached, the retained incumbent is evaluated independently as
+described in the next section.
 
-
-
-%==============================================================================
-\section{Prompt Design}
-\label{sec:prompt_design}
-%==============================================================================
-
-The prompt sent to the LLM has three components: \texttt{TASK},
-\texttt{EXAMPLE}, and \texttt{FORMAT}. They are assembled in this order:
-
-\begin{verbatim}
-TASK
-EXAMPLE
-FORMAT
-\end{verbatim}
-
-The \texttt{EXAMPLE} and \texttt{FORMAT} components remain fixed across
-synthesis conditions. The \texttt{TASK} component is assembled for each
-condition from a common task layout, one selected environment-information
-block, and one selected strategy scaffold. Thus, the environment and strategy
-variants form the variable content within \texttt{TASK}.
-
-The environment-information design is organized hierarchically. At the first
-level, a condition is either \textsc{Implicit} or \textsc{Explicit}.
-
-In the \textsc{Implicit} condition, the prompt informs the model only that
-repeated evaluations of the same point may differ. It does not explicitly
-identify the evaluation environment as stochastic and does not describe the
-source or magnitude of the variation.
-
-The \textsc{Explicit} branch is divided into two settings. The
-\textsc{Explicit--Clean} condition states directly that the objective is
-deterministic. The \textsc{Explicit--Noisy} condition states directly that
-the objective is stochastic and that repeated evaluations can differ because
-of random variation.
-
-Each of these three resulting environment-information conditions is combined
-with one of four strategy scaffolds:
-
-\begin{itemize}
-    \item \textsc{Baseline},
-    \item \textsc{Vectorization},
-    \item \textsc{Guided},
-    \item \textsc{Thinking}.
-\end{itemize}
-
-The design therefore contains four \textsc{Implicit} configurations, four
-\textsc{Explicit--Clean} configurations, and four
-\textsc{Explicit--Noisy} configurations, resulting in twelve prompt
-conditions.
-
-Figure~\ref{fig:prompt_architecture} summarizes the prompt architecture.
-
-\begin{figure}[htbp]
-    \centering
-
-    \resizebox{\textwidth}{!}{%
-        \input{figures/prompt_architecture}
-    }
-
-    \caption[Synthesis prompt composition]{\textbf{Synthesis prompt composition.} The \texttt{EXAMPLE} and
-    \texttt{FORMAT} components are invariant. For each synthesis condition,
-    the \texttt{TASK} prompt combines the common task layout with one selected
-    environment-information block and one strategy scaffold. The environment
-    choices are \textsc{Implicit}, \textsc{Explicit--Clean}, and
-    \textsc{Explicit--Noisy}; the strategy choices are \textsc{Baseline},
-    \textsc{Thinking}, \textsc{Vectorization}, and \textsc{Guided}. Their
-    combinations produce twelve \texttt{TASK} variants, each assembled with
-    the same \texttt{EXAMPLE} and \texttt{FORMAT}.}
-
-    \label{fig:prompt_architecture}
-\end{figure}
-
-
-%..............................................................................
-% FORMAT component
-%..............................................................................
-
-The common \texttt{FORMAT} component defines how the LLM must return the
-generated algorithm. Its complete content is:
-
-\begin{verbatim}
-Respond with EXACTLY the following format -- no extra code blocks:
-
-Feedback: <your reasoning and description of the algorithm>
-
-Code:
-
-```python
-
-<your complete class and any required imports>
-
-```
-
-STRICT Rules -- violating any rule will cause execution failure:
-
-* There must be exactly ONE `python ... ` block in your response.
-
-* The class MUST be named exactly one word
-  (e.g., class MyOptimizer:).
-
-* __init__(self) MUST take NO extra arguments beyond self.
-
-* __init__(self) MUST have a non-empty body
-  (use pass if nothing to initialize).
-
-* The class MUST have a __call__(self, problem, budget) method.
-
-* __call__ MUST return (best_x, float(best_y)) -- a tuple of the
-  best search coordinates array and best scalar float value.
-
-* Do NOT import or call scipy.optimize
-  (e.g., scipy.optimize.minimize, differential_evolution, etc.).
-  Pre-built solver wrappers are strictly banned.
-  Write your search algorithm logic from scratch using NumPy.
-
-* Every variable you use MUST be defined before use.
-  Never reference undefined names.
-
-* Do NOT store problem or budget in __init__.
-  They are provided to __call__ directly.
-
-* Do NOT include if __name__ == '__main__': blocks.
-\end{verbatim}
-
-The output requirements are common to every generated algorithm. In
-particular, the return value always contains \texttt{best\_x} and
-\texttt{best\_y}. These values form part of the common optimizer interface
-and are therefore not repeated in environment-specific prompt components.
-
-The format also requires the optimization logic to be written directly by the
-LLM rather than delegated to a pre-built optimization solver. In particular,
-\texttt{scipy.optimize} is prohibited.
-
-%..............................................................................
-% EXAMPLE component
-%..............................................................................
-
-The second invariant component is \texttt{EXAMPLE}. It provides a common code
-skeleton showing how the generated optimizer is instantiated and called:
-
-\begin{verbatim}
-Your algorithm will be instantiated and called as follows:
-
-optimizer = AlgorithmName()
-
-best_x, best_y = optimizer(problem, budget)
-
-You MUST use the following class skeleton -- fill in your algorithm
-logic in the marked section only.
-
-Do NOT change the class structure, method signatures,
-or return statement:
-
-import numpy as np
-
-class AlgorithmName:
-
-```
-def __init__(self):
-
-    # Add initialization state here if your algorithm needs it
-    pass
-
-def __call__(self, problem, budget):
-
-    lb = np.asarray(
-        getattr(problem, 'lower_bound', -5.0),
-        dtype=float
-    )
-
-    ub = np.asarray(
-        getattr(problem, 'upper_bound', 5.0),
-        dtype=float
-    )
-
-    dim = int(
-        getattr(
-            problem,
-            'dim',
-            len(lb) if hasattr(lb, '__len__') else 3
-        )
-    )
-
-    # Always start with a random initial point using vectorization
-
-    best_x = np.random.uniform(lb, ub, size=dim)
-
-    best_y = float(problem(best_x))
-
-    evaluations = 1
-
-    # --- YOUR ALGORITHM LOGIC BELOW ---
-
-    # Use `evaluations` to track calls.
-    # Stop when evaluations >= budget.
-
-    # BUDGET TRACKING:
-    # every call to problem(x) counts -- including calls
-    # inside min()/max(key=...) lambdas, list comprehensions,
-    # and helper functions.
-
-    # Always increment `evaluations` immediately after every
-    # problem(x) call.
-
-    # Leverage NumPy matrix vectorization across populations
-    # of shape (pop_size, dim).
-
-    # Example batch mutation:
-    # candidates = np.clip(
-    #     pop + np.random.normal(
-    #         0,
-    #         0.1,
-    #         size=(pop_size, dim)
-    #     ),
-    #     lb,
-    #     ub
-    # )
-
-    # Evaluate each candidate:
-    # for x in candidates:
-    #     y = float(problem(x))
-    #     evaluations += 1
-
-    # Compare candidates and update best_x, best_y
-    # when improvement found.
-
-    # NOTE:
-    # For noisy problems, a single raw comparison
-    # may be unreliable.
-
-    # --- YOUR ALGORITHM LOGIC ABOVE ---
-
-    # MUST return tuple:
-    # (best_x_ndarray, best_y_float)
-
-    return best_x, float(best_y)
-```
-
-\end{verbatim}
-
-The example fixes the interface, initialization pattern, access to the problem
-bounds, and evaluation counter. It also demonstrates how population-based
-operations can be represented using NumPy.
-
-It does not require a particular optimization method. The search mechanism
-remains part of the program that the LLM must design.
-
-%..............................................................................
-% TASK component
-%..............................................................................
-
-The variable part of the prompt follows a common task layout:
-
-\begin{verbatim}
-You are designing a continuous black-box optimization algorithm.
-
-The algorithm will be evaluated on the specified optimization
-problem using only calls to problem(x).
-
-Problem information:
-
-* BBOB function ID: {{ problem_id }}
-
-* Dimension: {{ dimension }}
-
-* Lower bound: {{ lower_bound }}
-
-* Upper bound: {{ upper_bound }}
-
-* Evaluation budget: {{ budget }}
-
-{{ mode_prompt }}
-
-{{ strategy_prompt }}
-
-Design an effective optimization algorithm for this setting.
-
-The algorithm must respect the provided search bounds
-and evaluation budget.
-\end{verbatim}
-
-The problem identifier, dimension, bounds, and budget are filled in by the
-synthesis system for each run. The two remaining placeholders contain the
-selected environment-information component and strategy scaffold. The
-function identifier and dimension are available during program generation;
-the generated optimizer obtains objective values only through the supplied
-interface during execution.
-
-%..............................................................................
-% Environment-information prompts
-%..............................................................................
-
-For the \textsc{Explicit--Clean} condition, the task states directly that the
-objective is deterministic:
-
-\begin{verbatim}
-Environment:
-
-The objective function is deterministic. Repeated evaluations at
-the same point return consistent objective values.
-
-You do not need to account for stochastic evaluation noise when
-making optimization decisions.
-\end{verbatim}
-
-For the \textsc{Implicit} condition, the model is not explicitly told whether
-the objective is noisy or deterministic. Instead, the prompt states only that
-repeated evaluations can differ:
-
-\begin{verbatim}
-Environment:
-
-The objective function may return different values when evaluated
-at the same point.
-
-No further information about the source or magnitude of this
-variation is available.
-
-Design the algorithm using only the information available through
-objective evaluations.
-\end{verbatim}
-
-For the \textsc{Explicit--Noisy} condition, stochasticity is stated directly:
-
-\begin{verbatim}
-Environment:
-
-The objective function is stochastic. Evaluating the same point
-multiple times may produce different objective values because of
-random variation.
-
-Therefore, a single objective evaluation may be an unreliable
-basis for deciding which candidate is better.
-
-Design the algorithm so that its optimization decisions account
-for this stochasticity.
-\end{verbatim}
-
-The environment-information conditions therefore differ in what the model is
-told about the objective evaluation process. The optimizer interface itself
-remains unchanged.
-These labels describe the task prompt. They do not imply that stochasticity
-remains undisclosed throughout the synthesis history: the stochastic
-feedback examples in Section~\ref{subsec:feedback_update} explicitly
-identify it when those messages are used.
-
-%..............................................................................
-% Strategy scaffolds
-%..............................................................................
-
-The \textsc{Baseline} condition adds no strategy-specific guidance. It
-therefore provides the least constrained version of the task and leaves the
-choice of search mechanism to the LLM.
-
-The \textsc{Vectorization} scaffold adds implementation-oriented guidance:
-
-\begin{verbatim}
-Strategy guidance:
-
-Use population-based representations where they are appropriate
-for the optimization problem.
-
-Represent multiple candidate solutions together and use NumPy
-array operations for candidate generation, transformation,
-and population updates where practical.
-
-The implementation should remain within the available evaluation
-budget.
-\end{verbatim}
-
-The intention is to encourage efficient array-based operations where useful
-without specifying a population size or particular population-update rule.
-
-The \textsc{Guided} scaffold provides more general search guidance:
-
-\begin{verbatim}
-Strategy guidance:
-
-Design the search around a clear balance between exploration and
-exploitation.
-
-Use information from previously evaluated candidate solutions to
-guide subsequent search steps.
-
-Consider maintaining and updating multiple candidate solutions
-when this supports the search strategy.
-
-Adapt the search behavior as the optimization progresses rather
-than using a fixed search step throughout the entire budget.
-
-Use the available evaluation budget deliberately, allocating
-evaluations between discovering promising regions and refining
-promising solutions.
-
-The algorithm should use objective evaluations as the primary
-source of information and should not assume access to gradients
-or internal properties of the objective function.
-\end{verbatim}
-
-Unlike a prescription for a particular optimizer, this scaffold provides
-general design considerations. The LLM remains responsible for determining
-how these ideas are implemented.
-
-The final scaffold is \textsc{Thinking}. Instead of supplying additional
-optimization rules, it asks the LLM to consider the main design decisions
-before generating the implementation:
-
-\begin{verbatim}
-Strategy guidance:
-
-Before writing the code, briefly reason about the main search
-mechanism, how candidate solutions will be generated and selected,
-and how the evaluation budget will be allocated.
-
-The implementation should directly reflect this reasoning.
-
-Keep the reasoning focused on decisions that affect the algorithm
-rather than explaining general optimization concepts.
-\end{verbatim}
-
-This scaffold requests an explicit description of design decisions before
-code generation rather than prescribing a particular optimization method.
-
-%..............................................................................
-% Prompt configuration summary
-%..............................................................................
-
-The resulting prompt configurations are summarized in
-Table~\ref{tab:prompt_configuration_matrix}.
-
-\begin{table}[htbp]
-\centering
-\caption{Prompt configurations used during algorithm synthesis.}
-\label{tab:prompt_configuration_matrix}
-
-\begin{tabular}{|l|c|c|c|c|}
-    \hline
-    \textbf{Environment information}
-    & \textbf{Baseline}
-    & \textbf{Vectorization}
-    & \textbf{Guided}
-    & \textbf{Thinking} \\
-    \hline
-
-    Implicit
-    & Yes & Yes & Yes & Yes \\
-    \hline
-
-    Explicit--Clean
-    & Yes & Yes & Yes & Yes \\
-    \hline
-
-    Explicit--Noisy
-    & Yes & Yes & Yes & Yes \\
-    \hline
-\end{tabular}
-
-\end{table}
-
-For example, the \textsc{Implicit--Baseline} condition provides only the
-limited information that repeated evaluations may differ and adds no
-strategy-specific guidance.
-
-The \textsc{Explicit--Clean--Guided} condition explicitly identifies
-deterministic evaluation and adds the general search guidance.
-
-The \textsc{Explicit--Noisy--Thinking} condition explicitly identifies
-stochastic evaluation and asks the model to reason about its search design
-before implementing it.
-
-The same \texttt{FORMAT}, \texttt{EXAMPLE}, task layout, optimizer interface,
-and validation contract are used in every condition.
-
-The prompts do not prescribe the external benchmark algorithms used later in
-the thesis. Methods such as CMA-ES, Differential Evolution, and particle
-swarm optimization are used separately as reference algorithms during
-independent evaluation and are not presented to the LLM as required
-solutions.
-
-Similarly, the prompts do not impose a fixed number of repeated evaluations,
-a predetermined statistical estimator, or a fixed fraction of the evaluation
-budget for handling stochastic fitness. These choices remain part of the
-generated optimization procedure.
-
-The shared \texttt{EXAMPLE} and \texttt{FORMAT} components already contain
-guidance on array operations, noisy evaluations, and algorithm descriptions.
-The strategy scaffolds add instructions within this shared prompt structure;
-comparisons between configurations are interpreted accordingly.
 
 %==============================================================================
 \section{Benchmark Evaluation}
@@ -1485,47 +1438,45 @@ instances and random seeds. The champion's clean error during synthesis
 provides the basis for selection, but a single synthesis result does not
 establish how reliably its algorithm performs in further trials.
 
-Benchmark evaluation takes place after synthesis has finished for all
-covered conditions. One champion is retained for each condition according
-to the selection procedure described in
+Benchmark evaluation takes place after synthesis has finished. One champion
+is retained for each synthesis condition using the selection procedure in
 Section~\ref{subsec:parent_child_comparison}.
 Each selected program remains fixed throughout evaluation: no further LLM
 generation or evolutionary modification takes place, and benchmark outcomes
 do not feed back into synthesis.
 
 Champions and reference optimizers receive the same objective-evaluation
-budget within each comparison. Evaluation covers the selected functions,
-dimensions, instances, and noise conditions. Each benchmark condition fixes
-the optimizer, function, dimension, and noise level, with 20 configured trials
-on different instances and assigned random seeds. These instances differ from
-the instance used during synthesis, allowing assessment beyond the synthesis
-instance. Clean gaps are measured relative to each instance's known optimum.
-Comparisons across observation environments assess how a champion performs
-when the evaluation noise differs from its synthesis setting.
+budget within each comparison. Matching evaluation budgets is important
+for interpreting optimizer comparisons \cite{Beiranvand2017,MoreWild2009}.
+Benchmarking evaluates the fixed champions and reference optimizers on
+selected functions, dimensions, and noise conditions. For each comparison,
+trials are carried out on benchmark instances distinct from the instance used
+during synthesis. This allows assessment beyond the synthesis instance,
+consistent with BBOB benchmarking practice \cite{Hansen2009Experimental}.
+Clean gaps are measured relative to each instance's known optimum. Evaluating
+a champion under noise conditions different from those used during its
+synthesis examines its behavior across observation environments. The specific
+instance IDs, trial counts, seeds, and comparison groups are defined in
+Chapter~\ref{chap:experiments}.
 
 Under noise, optimizers receive only stochastic objective observations.
 Performance is assessed using clean objective values, which are not supplied
 as additional observations during search. Under deterministic evaluation,
 the supplied observations are already clean. The reported convergence and
 ECDF measures use the clean gaps of points queried during search; they do
-not separately assess the accuracy of the returned solution. Evaluation
-counts and runtime are recorded.
-Chapter~\ref{chap:experiments} specifies the benchmark configurations and
-comparison groups.
+not separately assess the accuracy of the returned solution. Evaluation counts and runtime are recorded.
 
 %------------------------------------------------------------------------------
 \subsection{Performance Measures}
 \label{subsec:benchmark_performance_measures}
 %------------------------------------------------------------------------------
 
-Performance is assessed using clean objective values, including when the
-optimizer receives noisy observations. For trial $r$, let
-$f_{\mathrm{clean}}^{(r)}$ denote the clean objective of its problem
-instance and let $f_r^*$ denote the corresponding global minimum value.
-As elsewhere in this chapter, $x$ denotes a solution vector. The clean
-optimality gap is the absolute difference between the objective value and
-the known minimum. Chapter~\ref{chap:experiments} specifies the benchmark
-conditions, comparison groups, and adaptive target sets.
+For benchmark trial $r$, let $f_{\mathrm{clean}}^{(r)}$ denote the clean
+objective of the corresponding problem instance and let $f_r^*$ denote its
+known minimum. The quality of a queried point is measured by the absolute
+clean optimality gap defined earlier. The construction of target sets and the
+benchmark comparison groups are specified in
+Chapter~\ref{chap:experiments}.
 
 Convergence curves answer how solution quality develops as objective
 evaluations are spent. Let $n_r$ denote the number of objective evaluations
@@ -1543,8 +1494,9 @@ found by that count is
 \end{equation}
 The inner expression gives the clean gap of each queried point, and the
 minimum selects the smallest gap found within the first $b$ evaluations.
-This applies IOHprofiler's best-so-far notation to clean gaps in a
-minimization problem \cite[Sec.~4.1]{Doerr2018IOHprofiler}.
+This best-so-far definition follows the fixed-budget performance
+perspective of IOHprofiler and IOHanalyzer, applied here to clean
+optimality gaps \cite{Doerr2018IOHprofiler,Wang2022IOHanalyzer}.
 If no point is evaluated, set $g_r(b)=\infty$. After the last evaluation,
 the final best gap is carried forward without implying further search.
 
@@ -1562,10 +1514,10 @@ specified accuracy threshold.
 
 The empirical cumulative distribution function (ECDF) answers how many
 accuracy targets are attained within a given number of evaluations.
-The target-attainment perspective is described in IOHprofiler
-\cite{Doerr2018IOHprofiler} and COCO
-\cite{Hansen2016Performance}. For a target gap $\tau>0$, the
-first attainment time is
+This fixed-target evaluation perspective is established in COCO and
+IOHprofiler, and its target sensitivity is discussed in recent work
+\cite{Hansen2016Performance,Doerr2018IOHprofiler,LopezIbanez2025EAF}.
+For a target gap $\tau>0$, the first attainment time is
 \begin{equation}
     T_{r,\tau}
     =
@@ -1594,10 +1546,10 @@ target $\tau$ within $b$ evaluations and zero otherwise. Each trial is
 assessed against the same target set, and each target contributes at most
 once per trial. The two sums count all attained trial--target pairs;
 division by $|\mathcal R|\,|\mathcal T|$ gives their attained fraction.
-For a comparison containing all 20 trials and 51 targets, the denominator
-is therefore $20\times51=1020$. Here, $b$ denotes the evaluation count
-within each trial, not the total evaluations across trials.
-Unattained targets remain in the denominator.
+Here, $b$ is the evaluation count within each trial rather than a sum
+across trials. Unattained targets remain in the denominator. The number of
+trials and targets used in the reported comparisons is specified in
+Chapter~\ref{chap:experiments}.
 
 The exploratory ECDFs use multiple adaptive accuracy targets. The
 horizontal axis gives the objective-evaluation count, and the vertical
