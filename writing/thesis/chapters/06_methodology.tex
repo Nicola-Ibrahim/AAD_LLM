@@ -8,22 +8,25 @@ design under stochastic fitness evaluation. The method builds on the Large
 Language Model Evolutionary Algorithm (LLaMEA), in which a language model
 generates executable optimization algorithms and iteratively modifies them
 using information obtained from their evaluation \cite{LLaMEA2024}. In this
-thesis, the LLaMEA process is combined with a controlled stochastic
-evaluation environment and locally executed large language models (LLMs).
+thesis, LLaMEA's evolutionary generation process is retained while its
+objective interface and candidate evaluator are adapted for controlled
+stochastic fitness evaluation with locally executed large language models
+(LLMs). Candidate selection uses the clean optimality gap of the returned
+solution rather than the original AOCC-based score.
 
 A central methodological distinction is made between the optimization
 environment experienced by a generated algorithm and the information used by
 the outer synthesis framework to assess that algorithm. During execution, a
 generated optimizer interacts with the optimization problem only through the
 provided objective interface. Under stochastic conditions, this interface
-returns noisy objective values. The optimizer does not receive direct access to the underlying analytical
-benchmark function or its known optimum.
+returns noisy objective values. The optimizer does not receive direct access
+to the analytical benchmark function or its known optimum.
 
 After the optimizer terminates, the surrounding synthesis framework evaluates
 the returned solution using the clean objective. This separation is deliberate.
 The stochastic objective defines the information available to the inner
-optimization procedure, whereas the clean objective provides a stable
-algorithm-level criterion for the outer LLaMEA process. The clean objective is
+optimization procedure, whereas the clean objective provides a consistent measure of the
+returned solution for the outer selection process. The clean objective is
 therefore available to the synthesis framework but not to the generated
 optimizer while it performs its search.
 
@@ -551,36 +554,12 @@ used for subsequent generations.
 \label{subsec:synthesis_context}
 %------------------------------------------------------------------------------
 
-The synthesis context contains the information required by the model to
-generate or modify an algorithm. In the elitist $(1+1)$ setting, the context
-can include the task description, information about previously generated
-algorithms, the current incumbent, and feedback obtained from earlier
-evaluations \cite{LLaMEA2024}.
-
-Conceptually, the synthesis context at generation $g$ can be written as
-
-\begin{equation}
-\mathcal{C}_g
-=
-\{
-\mathcal{P}_{\mathrm{task}},
-\mathcal{H}_{1:g-1},
-\mathcal{A}_{\mathrm{inc}},
-\mathcal{F}_{\mathrm{prompt}}
-\}.
-\label{eq:synthesis_context}
-\end{equation}
-
-Here, $\mathcal{P}_{\mathrm{task}}$ represents the optimization task,
-$\mathcal{H}_{1:g-1}$ represents information retained from previous
-generations, $\mathcal{A}_{\mathrm{inc}}$ denotes the current incumbent
-algorithm, and $\mathcal{F}_{\mathrm{prompt}}$ contains the instructions
-defined by the selected prompt configuration.
-
-The synthesis history can contain information about previous candidate
-algorithms, their observed performance, and execution failures. This allows
-the model to modify previously generated approaches rather than generating
-every candidate independently.
+The synthesis context combines the task description, information about
+previously generated candidates, the current incumbent, and evaluation
+feedback \cite{LLaMEA2024}. The history can contain candidate performance
+and execution failures, allowing the model to refine earlier approaches.
+The prompt components used in this implementation are described in
+Section~\ref{sec:prompt_design}.
 
 The LLM uses this context to generate a new candidate. The model can modify an
 existing algorithm or produce a substantially different search procedure.
@@ -590,16 +569,10 @@ different population-update mechanism, change the balance between exploration
 and exploitation, adapt parameters during execution, or change how candidate
 solutions are generated.
 
-The generated response can contain explanatory text in addition to Python
-source code. The implementation therefore extracts the candidate source before
-execution. The resulting program is passed to the validation stage rather
-than being executed directly from the raw model response.
-
 The first candidate that executes successfully and returns a valid solution
-establishes the initial incumbent of the synthesis run. It is generated using the same task, prompt configuration, and program
-interface as subsequent candidates. Once this candidate has been executed,
-its clean diagnostic evaluation establishes the reference against which later
-children are compared.
+establishes the initial incumbent of the synthesis run. It uses the same
+task, prompt configuration, and program interface as subsequent candidates.
+Its clean diagnostic score becomes the reference for later comparisons.
 
 The synthesis run terminates according to the configured stopping criteria.
 These criteria include the maximum permitted synthesis generations and/or the
@@ -629,10 +602,9 @@ The resulting program is checked structurally using Abstract Syntax Tree
 (AST) analysis. This validation stage detects malformed or disallowed code
 before it reaches the execution environment.
 
-The implementation permits the numerical functionality required for the
-optimization task while preventing generated code from delegating the search
-to prohibited external optimization routines or interacting directly with the
-surrounding operating system.
+The validator checks for disallowed code patterns, including attempts to
+delegate search to prohibited external optimization solvers. These structural
+checks do not by themselves provide a complete execution sandbox.
 
 The purpose of the validator is not to restrict the model to a particular
 optimization strategy. Instead, it ensures that different generated algorithms
@@ -685,28 +657,24 @@ Table~\ref{tab:validation_requirements}.
         delegated to prohibited external optimization solvers. \\
         \hline
 
-        Variable validity &
-        Variables must be defined before use. \\
-        \hline
-
-        Execution boundary &
-        The candidate must operate through the supplied objective interface
-        and remain within the provided search bounds and evaluation budget. \\
+        Execution requirements &
+        The candidate must use the supplied objective interface and respect
+        the search bounds. Budget compliance is required but not strictly
+        enforced during synthesis. \\
         \hline
     \end{tabular}
 \end{table}
 
-The table summarizes structural checks and execution requirements rather
-than the validator's source-code implementation. Budget compliance is a
-required protocol; its enforcement limitation is described below. The exact AST rules used to identify prohibited
-imports, calls, and structural violations are implementation details and are
-applied consistently to every generated candidate.
+The table combines structural checks with requirements assessed during
+execution. The exact AST rules for prohibited imports, calls, and structural
+violations are implementation details. The evaluation-budget limitation is
+described below; correct variable initialization is required by the prompt
+but cannot be guaranteed by AST parsing alone.
 
-After validation, the candidate is compiled and executed in an isolated
-worker process. Isolation prevents variables or process state created by one
-candidate from affecting the surrounding synthesis process. It also allows a
-generated algorithm to be terminated independently if it does not complete
-within the permitted execution time.
+After validation, the candidate is compiled and executed in a separate
+worker process. This reduces interference with the surrounding synthesis
+process and allows the candidate to be terminated if it exceeds the
+permitted execution time.
 
 The generated optimizer interacts with the optimization problem only through
 the objective-function interface provided to it. Under stochastic evaluation,
@@ -718,9 +686,11 @@ an externally supplied function that can be queried at candidate points. The
 optimizer must construct its search strategy from the values returned by these
 queries.
 
-The worker process separates candidate execution from the rest of the synthesis framework. Execution is subject to a maximum runtime, and failures are recorded rather than allowed to stop the complete synthesis process.
-
-Let $T_{\mathrm{exec}}$ denote the maximum permitted execution time for one candidate. If execution exceeds this limit, the candidate is classified as a timeout. The execution time limit is treated as an implementation constraint rather than as an optimization objective; its experimental value is reported in Chapter~\ref{chap:experiments}.
+Execution failures are recorded rather than allowed to stop the complete
+synthesis run. Let $T_{\mathrm{exec}}$ denote the maximum permitted
+execution time for one candidate. Exceeding this limit is classified as a
+timeout. The limit is an implementation constraint, not an optimization
+objective; its value is reported in Chapter~\ref{chap:experiments}.
 
 Generated algorithms may fail because of invalid numerical operations, incompatible array dimensions, incorrect use of the objective interface, undefined variables, or other implementation errors. Where appropriate, the recorded diagnostic information is supplied to later generations so that the model can revise the program, consistent with the feedback-driven design of LLaMEA \cite{LLaMEA2024}.
 
@@ -780,7 +750,9 @@ denote the clean optimality gaps of their returned solutions.
 The parent corresponds to the currently retained algorithm, while the child
 is the newly generated algorithm produced from the current synthesis context.
 The synthesis process uses one parent and one offspring with elitist
-selection, corresponding to a $(1+1)$ evolutionary structure.
+selection, corresponding to a $(1+1)$ evolutionary structure. Within each
+synthesis run, the benchmark function, instance, dimension, and evaluation
+budget remain fixed across parent--child comparisons.
 
 Each generated child is executed once by the evaluation framework. During
 this execution, the optimizer interacts with the configured objective
@@ -792,18 +764,16 @@ After the execution has finished, the returned solution is evaluated using the
 clean objective. Its clean error is calculated according to
 Equation~\ref{eq:clean_optimality_gap}.
 
-The error is converted into the fitness score used by LLaMEA,
+The clean optimality gap is retained as a nonnegative diagnostic value.
+For maximization-based selection, it is converted to the score
 
 \begin{equation}
 S = -\Delta f(x_{\mathrm{best}}).
 \label{eq:synthesis_fitness_score}
 \end{equation}
 
-The minus sign is used because the outer controller selects larger fitness
-scores, whereas a smaller clean error is better.
-
-A candidate with zero clean error receives the maximum possible score of
-zero.
+A smaller clean gap therefore gives a higher score, with zero as the
+maximum possible value.
 
 The child replaces the current incumbent when its clean optimality gap is
 strictly smaller than the clean optimality gap previously recorded for the
@@ -832,8 +802,8 @@ clean post-execution evaluation removes stochasticity from the measurement of
 the returned point, but it does not remove stochasticity from the trajectory
 that produced that point.
 
-Robustness across repeated random seeds is therefore assessed during the
-independent benchmark evaluation rather than by repeatedly executing every
+Performance across different instances and random seeds is assessed during
+the independent benchmark evaluation rather than by repeatedly executing every
 candidate during synthesis.
 
 %------------------------------------------------------------------------------
@@ -841,26 +811,12 @@ candidate during synthesis.
 \label{subsec:feedback_update}
 %------------------------------------------------------------------------------
 
-After the parent--child comparison, information from the candidate evaluation
-is added to the synthesis context used in the following generation.
-
-This feedback is not an additional selection criterion. Whether the child
-replaces the parent remains determined by the clean algorithm-level score
-described above.
-
-The role of the feedback is instead to communicate what occurred during the
-candidate evaluation so that the LLM can use this information when generating
-the next candidate.
-
-The deliberate inner/outer information separation also applies to this
-feedback. The generated optimizer does not observe the clean diagnostic value
-while it is executing. Once execution has finished, however, the outer
-synthesis framework can include the resulting clean algorithm-level error in
-the evolutionary feedback supplied to the LLM.
-
-The LLM therefore receives information about how successful the previously
-generated optimizer was, while the optimizer itself still had to perform its
-search using only the configured objective observations.
+After parent--child comparison, the evaluation result is added to the
+synthesis context for the next generation. Feedback describes performance or
+execution failures but does not change the selection criterion. The LLM may
+receive the clean error of the returned solution after execution, while the
+generated optimizer had access only to the configured objective observations
+during its search.
 
 For a candidate that executes successfully, the evaluator reports its final
 objective error. A typical result message is:
@@ -1024,10 +980,10 @@ The meta-feedback deliberately does not recommend a particular optimization
 algorithm. This keeps the synthesis process separate from the external
 benchmark algorithms used later during independent evaluation.
 
-The feedback messages are accumulated in the synthesis history
-$\mathcal{H}_{1:g-1}$ introduced in
-Equation~\ref{eq:synthesis_context}. At generation $g$, the relevant history
-is supplied to the LLM together with the current task prompt.
+
+The feedback is retained in the synthesis history and supplied
+to the LLM with the task prompt in subsequent generations.
+
 
 
 %==============================================================================
@@ -1312,7 +1268,10 @@ and evaluation budget.
 
 The problem identifier, dimension, bounds, and budget are filled in by the
 synthesis system for each run. The two remaining placeholders contain the
-selected environment-information component and strategy scaffold.
+selected environment-information component and strategy scaffold. The
+function identifier and dimension are available during program generation;
+the generated optimizer obtains objective values only through the supplied
+interface during execution.
 
 %..............................................................................
 % Environment-information prompts
@@ -1446,8 +1405,8 @@ Keep the reasoning focused on decisions that affect the algorithm
 rather than explaining general optimization concepts.
 \end{verbatim}
 
-This condition changes the requested generation process rather than
-prescribing a particular optimization method.
+This scaffold requests an explicit description of design decisions before
+code generation rather than prescribing a particular optimization method.
 
 %..............................................................................
 % Prompt configuration summary
@@ -1510,6 +1469,11 @@ a predetermined statistical estimator, or a fixed fraction of the evaluation
 budget for handling stochastic fitness. These choices remain part of the
 generated optimization procedure.
 
+The shared \texttt{EXAMPLE} and \texttt{FORMAT} components already contain
+guidance on array operations, noisy evaluations, and algorithm descriptions.
+The strategy scaffolds add instructions within this shared prompt structure;
+comparisons between configurations are interpreted accordingly.
+
 %==============================================================================
 \section{Benchmark Evaluation}
 \label{sec:benchmark_method}
@@ -1531,16 +1495,21 @@ do not feed back into synthesis.
 
 Champions and reference optimizers receive the same objective-evaluation
 budget within each comparison. Evaluation covers the selected functions,
-dimensions, instances, and noise conditions. Comparisons across observation
-environments also assess how a champion performs when the evaluation noise
-differs from its synthesis setting.
+dimensions, instances, and noise conditions. Each benchmark condition fixes
+the optimizer, function, dimension, and noise level, with 20 configured trials
+on different instances and assigned random seeds. These instances differ from
+the instance used during synthesis, allowing assessment beyond the synthesis
+instance. Clean gaps are measured relative to each instance's known optimum.
+Comparisons across observation environments assess how a champion performs
+when the evaluation noise differs from its synthesis setting.
 
 Under noise, optimizers receive only stochastic objective observations.
-Performance is assessed using the corresponding clean objective values,
-which are not supplied as additional observations during search. Under
-deterministic evaluation, the supplied observations are already clean. The assessment considers both
-the points queried during search and the solution returned at termination.
-Evaluation counts and runtime are also recorded.
+Performance is assessed using clean objective values, which are not supplied
+as additional observations during search. Under deterministic evaluation,
+the supplied observations are already clean. The reported convergence and
+ECDF measures use the clean gaps of points queried during search; they do
+not separately assess the accuracy of the returned solution. Evaluation
+counts and runtime are recorded.
 Chapter~\ref{chap:experiments} specifies the benchmark configurations and
 comparison groups.
 
@@ -1643,6 +1612,9 @@ comparison group. When adaptive target sets differ between groups, the
 ECDFs describe attainment relative to different accuracy levels rather
 than a common absolute standard.
 
+% Optional success-rate analysis: not used in the current results.
+% Remove the following conditional markers to restore it if needed.
+\iffalse
 Success rates measure how often an optimizer meets a specified accuracy
 threshold. The primary threshold is
 \begin{equation}
@@ -1690,10 +1662,9 @@ optimality gap is
 \begin{equation}
     \Delta f_r
     =
-    \max\!\left(
-        0,\,
+    \left|
         f_{\mathrm{clean}}^{(r)}(x_{r,\mathrm{best}})-f_r^*
-    \right).
+    \right|.
     \label{eq:benchmark_final_gap}
 \end{equation}
 Smaller gaps indicate more accurate returned solutions. Failed executions
@@ -1765,3 +1736,4 @@ chosen for this study.
 
 A zero success rate means that no included trial meets the chosen
 threshold; it does not mean that the optimizer made no progress.
+\fi
