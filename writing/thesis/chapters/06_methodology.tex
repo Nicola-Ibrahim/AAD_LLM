@@ -10,25 +10,17 @@ generates executable optimization algorithms and iteratively modifies them
 using information obtained from their evaluation \cite{LLaMEA2024}. In this
 thesis, LLaMEA's evolutionary generation process is retained while its
 objective interface and candidate evaluator are adapted for controlled
-stochastic fitness evaluation with locally executed large language models
-(LLMs). Candidate selection uses the clean optimality gap of the returned
+stochastic fitness evaluation using large language models (LLMs). Candidate selection uses the clean optimality gap of the returned
 solution rather than the original AOCC-based score.
 
-A central methodological distinction is made between the optimization
-environment experienced by a generated algorithm and the information used by
-the outer synthesis framework to assess that algorithm. During execution, a
-generated optimizer interacts with the optimization problem only through the
-provided objective interface. Under stochastic conditions, this interface
-returns noisy objective values. The optimizer does not receive direct access
-to the analytical benchmark function or its known optimum.
-
-After the optimizer terminates, the surrounding synthesis framework evaluates
-the returned solution using the clean objective. This separation is deliberate.
-The stochastic objective defines the information available to the inner
-optimization procedure, whereas the clean objective provides a consistent
-measure of the returned solution for outer selection. The clean objective is
-available to the synthesis framework but not to the generated optimizer
-during its search.
+During execution, a generated optimizer interacts with the problem only
+through the supplied objective interface. Under stochastic conditions, this
+interface returns noisy objective values; the optimizer has no direct access
+to the analytical benchmark function or its known optimum. After the optimizer
+terminates, the synthesis framework evaluates the returned solution using the
+clean objective. This separates the observations available to the inner
+optimization procedure from the consistent measure of solution quality used
+for outer selection.
 
 The procedure has two stages: algorithm synthesis and independent
 benchmarking. First, the fitness model and prompt configuration are specified.
@@ -37,10 +29,9 @@ assessed before selection and feedback guide subsequent generations. After
 synthesis, the retained programs are benchmarked on different problem
 instances and compared with established optimizers without further modification.
 
-Figure~\ref{fig:methodology_architecture} summarizes the complete methodology.
-It should be read as a high-level system overview rather than as a
-representation of the individual operations inside the LLaMEA evolutionary
-loop.
+Figure~\ref{fig:methodology_architecture} gives an overview of the two stages;
+the individual operations of the evolutionary loop are described in
+Section~\ref{sec:llm_algorithm_synthesis}.
 
 \begin{figure}[htbp]
     \centering
@@ -169,24 +160,17 @@ f_{\mathrm{clean}}(x),
 \label{eq:homoscedastic_noise}
 \end{equation}
 
-Calibrating the perturbation to the problem scale avoids applying the same
-absolute noise magnitude to benchmark functions with substantially different
-objective scales. Once the calibration has been performed, however,
-$\sigma_{\mathrm{hom}}$ remains constant for every objective query of the same
-problem.
+Calibrating the perturbation to the problem scale accounts for differences
+in objective scale between benchmark functions. Once calibrated, however,
+$\sigma_{\mathrm{hom}}$ remains constant for every query of the same problem.
+Points far from and close to the optimum therefore receive perturbations
+with the same absolute standard deviation. Noise that is moderate relative
+to a large objective gap can become substantial relative to the remaining
+error near the optimum.
 
-A point far from the optimum and a point already close to the optimum
-therefore receive perturbations drawn using the same absolute standard
-deviation. This behavior represents a valid stochastic assumption, but it is
-not the assumption selected for the final stochastic environment in this
-thesis.
-
-The intended experimental setting requires the magnitude of the perturbation
-to change with the remaining optimization error. Under the homoscedastic
-formulation, the absolute noise level remains fixed even when the clean
-objective gap changes substantially. A perturbation that is moderate relative
-to the objective error in one part of the search can therefore become large
-relative to the remaining error closer to the optimum.
+This is a valid stochastic assumption, but the experimental setting in this
+thesis instead requires the perturbation scale to vary with the remaining
+optimization error.
 
 
 %..............................................................................
@@ -270,9 +254,8 @@ f_{\mathrm{clean}}(x) - f^*
 The stochastic scale is therefore unaffected by a common vertical shift of
 the objective.
 
-The behavior of the heteroscedastic formulation can also be illustrated
-numerically. For an illustrative value of $\sigma = 0.1$, a point with an
-objective gap of approximately $10^3$ produces
+For illustration, consider $\sigma = 0.1$. At a point with an objective gap
+of approximately $10^3$, the standard deviation is
 
 \begin{equation}
 \sigma_{\mathrm{dynamic}}
@@ -331,20 +314,18 @@ z_i
 \right).
 \end{equation}
 
-Thus, repeated evaluations of the same coordinate can produce different
-observed fitness values.
+Repeated evaluations of the same point can therefore produce different
+observed fitness values. This variability matters because generated optimizers
+may rely on fitness rankings, direct comparisons, progress estimates, or
+previously stored objective values when making search decisions. Noise can
+temporarily reverse the observed ranking of points with similar clean
+objective values, affecting selection, parameter adaptation, and the
+subsequent search trajectory.
 
-This property matters because generated optimizers can rely on rankings,
-direct fitness comparisons, progress estimates, or stored objective values
-when making search decisions. If two candidate points have similar clean
-objective values, a particular stochastic realization can temporarily reverse
-their observed ranking and thereby change the subsequent search trajectory.
-
-The random-number generation used by the objective wrapper is kept separate
-from the clean objective calculation. Reproducibility of stochastic
-experiments is obtained through the configured random-seed policy. The exact
-seed values and run-level seed configuration are reported in
-Chapter~\ref{chap:experiments}.
+The objective wrapper generates noise separately from the clean objective
+calculation. Reproducibility of stochastic evaluations is supported by the
+configured random-seed policy. The exact seed values and run-level seed
+configuration are reported in Chapter~\ref{chap:experiments}.
 
 
 %..............................................................................
@@ -368,15 +349,10 @@ This calculation is performed outside the evaluation budget provided to the
 generated optimizer. It does not create an additional objective observation
 that can influence the optimizer's search.
 
-The stochastic observations and the clean diagnostic value therefore have
-different roles. The stochastic objective determines the search trajectory of
-the generated optimizer and consequently affects which solution it returns.
-The clean diagnostic value of the returned solution is calculated after
-execution and used by the outer LLaMEA process to assess that solution.
-
-This deliberate separation prevents a favorable individual noise realization
-from being used directly as the algorithm-level selection criterion while
-preserving a stochastic search environment for the generated optimizer.
+Stochastic observations influence the optimizer's search trajectory and the
+solution it returns. Using the clean gap after execution prevents a favorable
+individual noise realization from directly determining the algorithm-level
+selection criterion, while preserving the stochastic search environment.
 
 
 %------------------------------------------------------------------------------
@@ -384,22 +360,17 @@ preserving a stochastic search environment for the generated optimizer.
 \label{subsec:noise_model_illustration}
 %------------------------------------------------------------------------------
 
-The behavior of the stochastic formulations is illustrated together with the
-underlying clean objective on two BBOB benchmark functions. Each visualization
-contains three representations of the same problem: the clean objective, the
-homoscedastic additive model, and the heteroscedastic optimality-gap model.
-
-Showing all three representations makes the difference between a fixed
-stochastic scale and a query-dependent stochastic scale visible while keeping
-the underlying benchmark function unchanged.
+The two noise formulations are illustrated on two BBOB benchmark functions.
+Each visualization shows the clean objective as a reference, alongside sampled
+observations from the homoscedastic additive and heteroscedastic optimality-gap
+models. This makes the difference between fixed and query-dependent noise
+scales visible without changing the underlying benchmark function.
 
 The first example is the Rosenbrock function $f_8$, which contains a narrow
 curved valley \cite{Hansen2010}. Its structure makes it useful for examining
 how the two noise models behave when objective values differ substantially
 between poor regions of the search space and points closer to the optimum.
 
-The clean representation serves as the reference against which both stochastic
-formulations can be compared.
 
 \begin{figure}[htbp]
     \centering
@@ -440,13 +411,11 @@ variation can alter the observed ranking of candidate points.
     {images/landscapes/f21/figure_2d_noise_topology.png}
 
     \caption[Gallagher 101-peaks noise-model comparison]{\textbf{Gallagher 101-peaks noise-model comparison.} Clean, homoscedastic, and heteroscedastic
-    evaluations of BBOB $f_{21}$. The one-dimensional
-    cross-section (top) and two-dimensional representation (bottom) show the
-    clean function together with the fixed-scale homoscedastic perturbation
-    and the optimality-gap-dependent heteroscedastic perturbation. The
-    heteroscedastic formulation changes its stochastic scale according to the
-    remaining clean objective error while leaving the underlying benchmark
-    function unchanged.}
+    evaluations of BBOB $f_{21}$. The one-dimensional cross-section (top)
+    and two-dimensional representation (bottom) contrast fixed-scale and
+    optimality-gap-dependent perturbations on a multimodal landscape.
+    Both stochastic panels show sampled observations of the same underlying
+    clean function.}
 
     \label{fig:f21_noise_distortion}
 \end{figure}
@@ -476,12 +445,11 @@ EXAMPLE
 FORMAT
 \end{verbatim}
 
-The exact prompt text is included here because it defines the program
-contract and the information available during generation. The \texttt{EXAMPLE}
-and \texttt{FORMAT} components remain fixed across synthesis conditions. The \texttt{TASK} component is assembled for each
-condition from a common task layout, one selected environment-information
-block, and one selected strategy scaffold. Thus, the environment and strategy
-variants form the variable content within \texttt{TASK}.
+The exact prompt text is included because it defines the program contract and
+the information available during generation. The \texttt{EXAMPLE} and
+\texttt{FORMAT} components remain fixed across synthesis conditions. For each
+condition, \texttt{TASK} combines a common task layout, one environment-information
+block, and one strategy scaffold.
 
 The environment-information design is organized hierarchically. At the first
 level, a condition is either \textsc{Implicit} or \textsc{Explicit}.
@@ -507,10 +475,9 @@ with one of four strategy scaffolds:
     \item \textsc{Thinking}.
 \end{itemize}
 
-The design therefore contains four \textsc{Implicit} configurations, four
-\textsc{Explicit--Clean} configurations, and four
-\textsc{Explicit--Noisy} configurations, resulting in twelve prompt
-conditions.
+The design defines twelve possible prompt variants: four for each of
+\textsc{Implicit}, \textsc{Explicit--Clean}, and \textsc{Explicit--Noisy}.
+The variants actually used are specified in Chapter~\ref{chap:experiments}.
 
 Figure~\ref{fig:prompt_architecture} summarizes the prompt architecture.
 
@@ -588,14 +555,10 @@ STRICT Rules -- violating any rule will cause execution failure:
 * Do NOT include if __name__ == '__main__': blocks.
 \end{verbatim}
 
-The output requirements are common to every generated algorithm. In
-particular, the return value always contains \texttt{best\_x} and
-\texttt{best\_y}. These values form part of the common optimizer interface
-and are therefore not repeated in environment-specific prompt components.
-
-The format also requires the optimization logic to be written directly by the
-LLM rather than delegated to a pre-built optimization solver. In particular,
-\texttt{scipy.optimize} is prohibited.
+The return values \texttt{best\_x} and \texttt{best\_y} belong to the
+common optimizer interface and are not repeated in the environment-specific
+prompt blocks. The LLM must implement the search logic directly rather than
+delegate it to a pre-built solver such as those in \texttt{scipy.optimize}.
 
 %..............................................................................
 \subsubsection{EXAMPLE Component}
@@ -887,6 +850,17 @@ rather than explaining general optimization concepts.
 This scaffold requests an explicit description of design decisions before
 code generation rather than prescribing a particular optimization method.
 
+The shared \texttt{EXAMPLE} and \texttt{FORMAT} components already contain
+guidance on array operations, noisy evaluations, and algorithm descriptions.
+The strategy scaffolds add instructions within this shared prompt structure;
+they do not isolate these concepts completely. The prompts do not prescribe
+any of the reference optimizers used in independent benchmarking, a fixed
+number of repeated evaluations, a statistical estimator, or a fixed share of
+the budget for noise handling. These decisions remain part of the generated
+optimization procedure.
+
+
+\iffalse
 %..............................................................................
 \subsection{Prompt Configuration Summary}
 %..............................................................................
@@ -957,6 +931,8 @@ With the problem environment and prompt specified, the synthesis controller
 can generate, validate, and evaluate candidates as described in the next
 section.
 
+\fi
+
 %==============================================================================
 \section{LLM-Based Algorithm Synthesis}
 \label{sec:llm_algorithm_synthesis}
@@ -988,11 +964,11 @@ validation, execution, and feedback loop.
 
 \begin{figure}[htbp]
     \centering
-    \resizebox{!}{0.72\textheight}{%
+    \resizebox{!}{0.9\textheight}{%
         \input{figures/evolutionary_aad_loop}
     }
 
-    \caption[LLaMEA algorithm synthesis loop]{\textbf{LLaMEA algorithm synthesis loop.} The LLM generates candidate optimization heuristics,
+    \caption[LLaMEA-based algorithm synthesis loop]{\textbf{LLaMEA-based algorithm synthesis loop.} The LLM generates candidate optimization heuristics,
     which are extracted, validated, and executed through the configured
     objective interface. The generated optimizer receives only the
     information exposed by that interface. After execution, the outer
@@ -1010,10 +986,10 @@ validation, execution, and feedback loop.
 %------------------------------------------------------------------------------
 
 The synthesis context combines the task description, information about
-previously generated candidates, the current incumbent, and evaluation
-feedback \cite{LLaMEA2024}. The history can contain candidate performance
-and execution failures, allowing the model to refine earlier approaches.
-This retained information forms part of the input for the next generation.
+previously generated candidates, the current incumbent (if one exists), and
+evaluation feedback \cite{LLaMEA2024}. Candidate performance and execution
+failures can be retained in the history and supplied to the model in the next
+generation.
 
 The LLM can modify an earlier algorithm or propose a different search
 procedure, changing elements such as candidate generation, population updates,
@@ -1039,31 +1015,18 @@ independent benchmark stage.
 \label{subsec:candidate_validation_execution}
 %------------------------------------------------------------------------------
 
-The candidate validation and execution stage defines the boundary between the
-generated program and the evaluation environment.
+The framework first extracts the Python source from the generated response,
+which may contain explanations, Markdown formatting, or other text in addition
+to the requested program. The extracted source is checked structurally using
+Abstract Syntax Tree (AST) analysis before execution. This detects malformed
+code and disallowed patterns, including imports or calls that delegate search
+to prohibited pre-built optimization solvers.
 
-The process first identifies the Python source contained in the generated
-response and prepares it for execution. Since language-model responses can
-contain explanations, Markdown formatting, or other text in addition to the
-requested program, the extraction step creates a clear boundary between model
-output and executable candidate code.
-
-The resulting program is checked structurally using Abstract Syntax Tree
-(AST) analysis. This validation stage detects malformed or disallowed code
-before it reaches the execution environment.
-
-The validator checks for disallowed code patterns, including attempts to
-delegate search to prohibited external optimization solvers. These structural
-checks do not by themselves provide a complete execution sandbox.
-
-The validator enforces the specified program contract without prescribing a
-particular optimization strategy. Execution requirements are checked
-separately where possible.
-
-A candidate must provide the required optimizer class, constructor, callable
-interface, and return value. The source must also be syntactically valid.
-Imports or calls that delegate the optimization task to prohibited pre-built
-optimization solvers are rejected.
+The validator checks the program contract without prescribing a particular
+optimization strategy. A candidate must provide syntactically valid Python,
+the required optimizer class, constructor, callable interface, and return
+value. Runtime requirements are checked separately where possible. The
+structural checks alone do not provide a complete execution sandbox.
 
 The main requirements are summarized in
 Table~\ref{tab:validation_requirements}.
@@ -1336,14 +1299,12 @@ Ensure that:
 Problem context: BBOB-1, dim=3, bounds=[-5.0, 5.0].
 \end{verbatim}
 
-The message therefore gives the LLM information directly related to the
-observed implementation problem. This can include invalid array dimensions,
-undefined variables, numerical errors, violations of the search bounds, or
-incorrect evaluation-budget handling.
-
-The intention is not to explain the complete implementation to the model, but
-to provide sufficient diagnostic information for a later candidate to correct
-the observed failure.
+Diagnostic feedback identifies the implementation problem and supplies
+relevant code context for a later revision. It can address invalid array
+dimensions, undefined variables, numerical errors, violations of search
+bounds, or incorrect evaluation-budget handling. Its purpose is to give the
+model enough information to correct the failure without prescribing the
+complete implementation.
 
 For candidates evaluated under stochastic fitness, the runtime diagnostic can
 be extended with the following context:
@@ -1363,11 +1324,9 @@ Ensure that every call to problem(x) is counted against the
 evaluation budget.
 \end{verbatim}
 
-This information is deliberately kept general. It does not require the LLM to
-use a particular noise-handling technique, a fixed number of repeated
-evaluations, or a predefined statistical estimator.
-
-Such decisions remain part of the generated optimization algorithm.
+Like the task prompt, this diagnostic does not prescribe a noise-handling
+technique, a fixed number of repeated evaluations, or a statistical estimator.
+These choices remain part of the generated algorithm.
 
 Execution time is treated separately from ordinary runtime errors. If a
 candidate exceeds the allowed execution time, the evaluator reports:
@@ -1453,9 +1412,7 @@ selected functions, dimensions, and noise conditions. For each comparison,
 trials are carried out on benchmark instances distinct from the instance used
 during synthesis. This allows assessment beyond the synthesis instance,
 consistent with BBOB benchmarking practice \cite{Hansen2009Experimental}.
-Clean gaps are measured relative to each instance's known optimum. Evaluating
-a champion under noise conditions different from those used during its
-synthesis examines its behavior across observation environments. The specific
+Clean gaps are measured relative to each instance's known optimum. The specific
 instance IDs, trial counts, seeds, and comparison groups are defined in
 Chapter~\ref{chap:experiments}.
 
@@ -1492,8 +1449,6 @@ found by that count is
     \right|.
     \label{eq:benchmark_query_convergence}
 \end{equation}
-The inner expression gives the clean gap of each queried point, and the
-minimum selects the smallest gap found within the first $b$ evaluations.
 This best-so-far definition follows the fixed-budget performance
 perspective of IOHprofiler and IOHanalyzer, applied here to clean
 optimality gaps \cite{Doerr2018IOHprofiler,Wang2022IOHanalyzer}.

@@ -1,853 +1,408 @@
-%==============================================================================
 \chapter{Experiments}
 \label{chap:experiments}
+
+This chapter describes how the LLaMEA-based framework was used to generate
+optimization algorithms and how the selected algorithms were tested. The
+experiments have two stages. During synthesis, the selected language models
+produce candidate programs for selected BBOB problems, and the framework
+retains an optimizer according to the clean-gap selection rule described in
+Chapter~\ref{chap:methodology}. During benchmarking, the retained programs are
+executed on different problem instances alongside CMA-ES, Differential
+Evolution (DE), and particle swarm optimization (PSO). No further program
+generation takes place during benchmarking.
+
+The configuration of each stage is reported before the results. Performance
+is presented through clean best-so-far convergence curves and target-attainment
+empirical cumulative distribution functions (ECDFs). The measures are defined
+in Chapter~\ref{chap:methodology}; this chapter documents how their data
+were collected and what can be concluded from them.
+
+%==============================================================================
+\section{Experimental Configuration}
+\label{sec:experimental_scope}
+\label{sec:experimental_design} % Compatibility with earlier chapter references.
 %==============================================================================
 
-A low synthesis gap establishes performance on the selection instance.
-Independent benchmarking examines whether selected optimizers remain
-effective across instances, using search progress, target attainment,
-and returned-solution accuracy.
-
-The study first benchmarks champions under the function, dimension, and
-noise conditions used during synthesis. Comparisons with CMA-ES,
-Differential Evolution, and Particle Swarm Optimization provide reference
-performance under the same objective-evaluation budgets. The noise-robustness design instead holds clean-synthesis champions
-fixed while varying evaluation noise; the available evidence is discussed
-separately.
-
-%==============================================================================
-\section{Synthesis Setup}
-\label{sec:experimental_design}
-%==============================================================================
-
-The experiments vary the LLM, prompt mode and scaffold, BBOB function,
-dimension, and observation noise level. The synthesis procedure and
-full prompt definitions are given in
-Chapter~\ref{chap:methodology}.
-
-Five functions from the noiseless BBOB suite are selected to examine
-optimizers facing different search challenges
-\cite{BBOB2009,Hansen2021COCO}. Sphere provides a separable unimodal
-problem, while Rosenbrock introduces a curved valley and Discus introduces
-strong ill-conditioning. Rastrigin and Gallagher 101 peaks extend the
-assessment to multimodal landscapes with different degrees of global
-structure. Table~\ref{tab:experiment_functions} summarizes the selected
-functions. This subset supports comparisons across contrasting landscapes,
-although it does not represent the full BBOB suite.
+Five BBOB functions were chosen to expose the generated optimizers to
+contrasting landscapes \cite{BBOB2009,Hansen2021COCO}. Sphere provides a
+separable unimodal problem, Rosenbrock a curved valley, and Discus a strongly
+ill-conditioned landscape. Rastrigin and Gallagher 101 peaks introduce
+different forms of multimodality. Table~\ref{tab:experiment_functions}
+identifies the functions used. This selection covers several search
+challenges but is not intended to represent the full BBOB suite.
 
 \begin{table}[htbp]
     \centering
-    \caption{BBOB functions selected for the experiments.}
+    \caption{BBOB functions selected for synthesis and benchmarking.}
     \label{tab:experiment_functions}
     \begin{tabular}{lll}
         \hline
         Function & Name & Main characteristic \\
         \hline
-        $f_1$ & Sphere & Separable and unimodal \\
-        $f_8$ & Rosenbrock original & Non-separable curved valley \\
-        $f_{11}$ & Discus & Unimodal and highly conditioned \\
-        $f_{15}$ & Rastrigin & Multimodal with global structure \\
-        $f_{21}$ & Gallagher 101 peaks & Multimodal with weak global structure \\
+        $f_1$    & Sphere              & Separable, unimodal \\
+        $f_8$    & Rosenbrock original & Non-separable curved valley \\
+        $f_{11}$ & Discus              & Strong ill-conditioning \\
+        $f_{15}$ & Rastrigin           & Multimodal, regular global structure \\
+        $f_{21}$ & Gallagher 101 peaks & Multimodal, weak global structure \\
         \hline
     \end{tabular}
 \end{table}
 
-Each function is considered at
+The recorded experimental design covers four dimensions,
 \begin{equation}
     D \in \{2,3,5,10\}.
     \label{eq:experiment_dimensions}
 \end{equation}
+For each function--dimension pair, synthesis uses a fixed problem instance.
+Independent benchmarking uses different instances of that same function and
+dimension. This arrangement tests whether a selected algorithm performs on
+instances other than the one used for its selection. It does not test transfer
+to a different function family or dimension.
 
-Synthesis uses BBOB instance 1 for each function and dimension.
-Independent benchmarking uses instances 2--21, with one trial per
-instance. Instance 1 is excluded from the benchmark summaries, so all
-20 evaluation instances are distinct from the synthesis instance.
-This assesses generalization to unseen instances of the same function
-and dimension, not to unseen function families or dimensions.
-
-The experiments use the heteroscedastic Gaussian noise model defined in
-Chapter~\ref{chap:methodology}, with
+The current study retains three settings, identified in the run
+configuration as
 \begin{equation}
-    \sigma \in \{0,\,0.05,\,0.1,\,0.2\}.
+    \texttt{std}\in\{2,10,50\}.
     \label{eq:experiment_noise_levels}
 \end{equation}
+The noise mechanism is defined in Section~\ref{sec:problem_evaluation_setup}.
+The stored \texttt{std} values are reported here without assuming that they
+are numerically identical to the coefficient $\sigma$ in that formulation.
+\emph{[Insert the verified conversion, if any, between the run setting
+\texttt{std} and the standard deviation used by the objective wrapper.]}
 
-The clean condition uses $\sigma=0$. For positive $\sigma$, the noise
-standard deviation is $\sigma|f_{\mathrm{clean}}(x)-f^*|$, where $f^*$
-is the optimum value of the function instance. These levels therefore
-control noise relative to the clean optimality gap. Each stochastic
-objective evaluation uses a new noise realization.
+% CHECK CURRENT MANIFEST: confirm five functions, four dimensions, and all
+% three std settings in the completed runs. Confirm whether std is passed
+% directly to sigma or transformed by the objective wrapper.
 
-We distinguish synthesis noise, $\sigma_{\mathrm{synth}}$, from
-benchmark noise, $\sigma_{\mathrm{eval}}$. 
-Three locally hosted LLMs are included in the completed synthesis
-experiments. Table~\ref{tab:llm_configurations} identifies the model
-artifacts. The models were hosted through a separate Python LLM server,
-which LLaMEA queried to obtain candidate programs.
+The implementation uses Python and the IOH interface to BBOB
+\cite{deNobel2024,Hansen2021COCO}. Candidate source code, execution outcomes,
+clean synthesis gaps, and associated configurations are kept in the synthesis
+records. Reproducing the experiments requires the code revision and runtime
+environment as well as the numerical settings reported below.
+Table~\ref{tab:experiment_software_environment} reserves the identifiers
+that could not be established from the previous chapter.
 
 \begin{table}[htbp]
     \centering
-    \caption{LLMs used during synthesis.}
-    \label{tab:llm_configurations}
-    \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X l}
+    \caption{Software and execution-environment details for reproducibility.}
+    \label{tab:experiment_software_environment}
+    \small
+    \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.33\textwidth} >{\raggedright\arraybackslash}X}
         \hline
-        Model & Quantization / format \\
+        Component & Configuration \\
         \hline
-        Qwen2.5-Coder-14B-Instruct & Q4\_K\_M GGUF \\
-        Qwen2.5-Coder-32B-Instruct & Q4\_K\_M GGUF \\
-        DeepSeek-Coder-V2-Lite-Instruct & Q4\_K\_M GGUF \\
+        Synthesis and evaluation code & Python; \emph{[repository revision or release]} \\
+        BBOB implementation & IOH / IOHexperimenter; \emph{[installed version]} \\
+        LLM serving & Local Python server; \emph{[server software and version]} \\
+        System & \emph{[Python version, operating system, hardware]} \\
+        Archived settings & \emph{[configuration files and run manifest]} \\
         \hline
     \end{tabularx}
 \end{table}
 
-The synthesis experiments use two prompt modes, Implicit and Explicit,
-each combined with Baseline, Thinking, Vectorization, or Guided. Explicit
-mode identifies whether objective observations are clean or noisy.
-Implicit mode does not explicitly identify the observation environment.
+%==============================================================================
+\section{Algorithm Synthesis Experiments}
+\label{sec:synthesis_experiments}
+%==============================================================================
 
-Each LLM covers 640 synthesis conditions: five functions, four dimensions,
-two prompt modes, four scaffolds, and four noise levels
-($5\times4\times2\times4\times4=640$). The three models therefore cover
-1,920 model-specific conditions in total. Each synthesis run has a maximum
-of 10 iterations and a configured budget of $10^6$ objective evaluations
-per candidate. These counts describe distinct synthesis conditions;
-multiple runs may contribute candidates to the same condition.
-The case study in
-Section~\ref{sec:generated_program_cases} identifies a historical
-execution that exceeded it.
+The synthesis runs use several model families. The previously documented
+configurations include Qwen2.5-Coder at 14B and 32B parameters and
+DeepSeek-Coder-V2-Lite. The current model set includes Qwen3-Coder and
+GPT-6 Luna. Table~\ref{tab:llm_configurations} separates the recorded
+quantization formats from details that still need to be confirmed for the
+newer models. LLaMEA requests candidate Python programs through the
+configured inference interface; hosting and decoding settings may differ
+between models. All generated programs are subject to the same optimizer
+interface and validation rules.
 
-After synthesis, one champion is selected for each combination of model,
-function, dimension, synthesis mode, prompt strategy, and synthesis noise
-level. Where multiple completed synthesis runs cover the same condition,
-their recorded candidates are considered together.
+\begin{table}[htbp]
+    \centering
+    \caption{Models included in the synthesis configuration. Formats and
+    serving details marked for verification are not inferred from the older runs.}
+    \label{tab:llm_configurations}
+    \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.47\textwidth} >{\raggedright\arraybackslash}X}
+        \hline
+        Model & Recorded format / information still required \\
+        \hline
+        Qwen2.5-Coder-14B-Instruct      & Q4\_K\_M GGUF \\
+        Qwen2.5-Coder-32B-Instruct      & Q4\_K\_M GGUF \\
+        DeepSeek-Coder-V2-Lite-Instruct & Q4\_K\_M GGUF; \emph{[confirm retained in current comparison]} \\
+        Qwen3-Coder                    & \emph{[exact model variant, format and inference endpoint]} \\
+        GPT-6 Luna                     & \emph{[exact model identifier, provider and inference endpoint]} \\
+        \hline
+    \end{tabularx}
+\end{table}
 
-The champion is the candidate with the lowest recorded clean optimality
-gap, equivalent to the highest synthesis fitness among successful
-candidates. Equal gaps are resolved by preferring the candidate with fewer
-recorded objective evaluations; exact ties retain the existing record
-order.
+The complete prompt templates are provided in
+Section~\ref{sec:prompt_design}. For the stochastic experiments, the recorded
+prompt comparison uses Implicit and Explicit--Noisy environment information,
+each paired with Baseline, Thinking, Vectorization, or Guided scaffolding. The
+Implicit prompt mentions possible variation in repeated evaluations without
+identifying its cause. The Explicit--Noisy prompt identifies stochastic
+observations directly. Both use the same shared \texttt{EXAMPLE} and
+\texttt{FORMAT} components. Later feedback can reveal stochasticity even in
+an Implicit run, so the modes differ in their initial task information rather
+than guaranteeing permanently different knowledge of the environment.
 
-Champion selection uses only synthesis measurements. The selected
-algorithms are fixed before independent benchmarking, and benchmark
-results do not influence their selection.
+Each synthesis condition specifies a model, BBOB function, dimension, noise
+setting, environment-information mode, and strategy scaffold. Not every model necessarily covers the complete grid, and more than one
+synthesis run may cover the same condition. The number of generated
+programs therefore differs from the number of distinct conditions. \emph{[Insert model-by-model coverage, the verified number of completed
+conditions, and the number of synthesis runs per condition.]}
 
-\FloatBarrier
+For reproducibility, the inference record must identify the exact model
+artifact or endpoint, context length, decoding parameters, output-token
+limit, and seed policy for each model. A GGUF file hash applies to a locally
+served quantized model but should not be assumed for an API-served model.
+These values must come from the configurations used for the runs rather
+than from assumed defaults.
+\emph{[Insert the per-model artifacts or endpoint identifiers, server or
+API version, decoding settings, and seed policy.]}
+
+% CHECK RUN MANIFEST: confirm which of the five listed model families actually
+% belong in the retained std=2/10/50 grid; identify the Qwen3-Coder variant
+% and Luna endpoint; record each model's serving/decoding/seed details.
+
+Within each synthesis run, the documented configuration uses BBOB instance~1. The function,
+instance, dimension, noise setting, and prompt configuration remain fixed
+within a synthesis run, allowing the current incumbent and each new candidate
+to be evaluated on the same nominal task. A run is configured for up to ten
+generations, with a per-candidate allowance of
+$B_{\mathrm{synth}}=10^6$ objective evaluations. This is the requested
+budget, not an unconditional execution guarantee: the synthesis path records
+objective-call counts but does not strictly reject every overrun.
+
+Candidate programs are extracted, checked, and executed as described in the
+Methodology. After a valid execution, the framework measures the clean gap of
+the returned solution. A child replaces the incumbent only if this gap is
+strictly smaller. A valid child that does not improve the gap is not counted
+as an execution failure. The recorded feedback mechanism adds meta-feedback
+after $K_{\mathrm{fail}}=3$ consecutive execution failures.
+
+For each completed synthesis condition, a champion is selected from the
+eligible recorded candidates using the smallest clean gap. Where several runs
+cover the same condition, their candidates are considered together. The
+previous selection policy breaks equal-gap ties by choosing the candidate
+with fewer recorded evaluations and retains the existing record order if
+those values tie as well. Benchmark results are not involved in this choice.
+The selected source code is then held fixed for independent testing.
+
+The archived run record should identify the selected program, its source-code
+hash, synthesis run and generation, clean gap, and actual evaluation count.
+A condition without a valid candidate cannot be reported as having a
+champion. \emph{[Insert the confirmed synthesis timeout, run repetitions,
+and any budget-overrun or selection exclusions relevant to the retained
+champions.]}
+
+% VERIFY against current records: synthesis limit and candidate allowance,
+% failure handling, timeout, champion eligibility, code hash and tie rules.
 
 %==============================================================================
-\section{Benchmark Setup}
+\section{Independent Benchmarking}
 \label{sec:independent_benchmark}
 %==============================================================================
 
-The selected champions are benchmarked against reference optimizers on
-BBOB functions implemented in IOH \cite{deNobel2024,Hansen2021COCO}.
-The distinction between synthesis and independent benchmarking is
-described in Section~\ref{sec:benchmark_method}.
+After champion selection, independent benchmarking evaluates the fixed
+programs and reference optimizers on instances not used during synthesis. In the previously
+documented schedule, each condition has 20 trials. For trial
+$r\in\{1,\ldots,20\}$, the BBOB instance $i_r$ and seed $s_r$ are
+\begin{equation}
+    i_r=r+1,\qquad s_r=42+i_r.
+    \label{eq:experiment_instance_seed_schedule}
+\end{equation}
+Thus, the evaluation uses instances 2--21 and seeds 44--63. The reference
+optimizers and generated champion are tested on the same set of instances
+within each comparison, although their internal random-number sequences need
+not coincide. Clean gaps are calculated relative to the known optimum of the
+corresponding instance.
 
-Each benchmark condition comprises 20 trials. Trial $r$, for
-$r=1,\ldots,20$, uses BBOB instance $i_r=r+1$ and optimizer/noise
-seed $42+i_r$, giving instances 2--21 and seeds 44--63. All optimizers
-receive the same evaluation budget at a given dimension:
-$B_{\mathrm{eval}}=10{,}000D$, corresponding to 20,000, 30,000,
-50,000 and 100,000 evaluations for $D=2,3,5,10$, respectively.
-The proportional scaling with dimension is consistent with the budget
-scaling discussed in the COCO experimental procedure
-\cite{Hansen2016Procedure}; the multiplier 10,000 is chosen for this
-study. This is a dimension-proportional budget, not a fixed allowance
-of $10^6$ evaluations per benchmark trial. The latter allowance applies
-to synthesis candidates, as described in
-Section~\ref{sec:experimental_design}.
+The objective-evaluation budget is set by dimension:
+\begin{equation}
+    B_{\mathrm{eval}}=10{,}000D.
+    \label{eq:experiment_benchmark_budget}
+\end{equation}
+At $D=2,3,5,10$, this permits 20,000, 30,000, 50,000, and 100,000
+objective evaluations per trial, respectively. The multiplier is a choice
+made for this study; evaluating performance against function-call budgets
+follows standard black-box benchmarking practice
+\cite{Hansen2016Procedure,Beiranvand2017}. This budget differs from the
+candidate allowance used during synthesis.
 
-Every objective evaluation counts toward the budget, including the
-initial evaluation and repeated measurements of the same point.
-The separate clean assessment of the returned solution does not count
-toward this search budget. Once the budget is exhausted, further
-requests return the last observed value without evaluating the
-objective again. Optimizers may terminate early; unused evaluations
-are not allocated to restarts.
+All actual objective queries count, including repeated calls at the same
+point. The recorded benchmark wrapper stops further objective evaluations
+at the budget boundary and returns the last observed value for subsequent
+requests. An optimizer may stop earlier, but unused evaluations are not
+redistributed across restarts. Clean diagnostic evaluation of a returned
+point is excluded from the optimizer's query budget.
 
-Generated champions are subject to a 30-second timeout to prevent
-stalled or non-terminating executions from blocking the benchmark.
-Classical baselines have no equivalent timeout. The comparison therefore
-uses equal objective-evaluation budgets, which measure search effort,
-but different execution-time constraints.
+The documented benchmark applies a 30-second execution timeout to
+generated programs, while the classical reference implementations have no
+matching timeout. This difference should be retained in the report because
+the comparison equalizes objective evaluations, not wall-clock execution
+time. \emph{[Confirm the timeout policy and treatment of any terminated trials
+for the current runs.]}
 
-The shared instance and seed schedule controls the trial settings,
-although the optimizers consume random numbers differently.
-Table~\ref{tab:reference_optimizers} lists the reference implementations
-and their settings.
+Table~\ref{tab:reference_optimizers} records the reference implementations
+and parameters from the previously documented benchmark configuration. CMA-ES, DE, and PSO are
+run under the same function, dimension, instance, and observation conditions
+as the champion being compared.
 
 \begin{table}[htbp]
     \centering
-    \caption{Reference optimizers used in independent benchmarking.}
+    \caption{Reference optimizer implementations and benchmark settings.}
     \label{tab:reference_optimizers}
-    \scriptsize
-    \setlength{\tabcolsep}{3pt}
-    \begin{tabular}{p{0.16\textwidth}p{0.22\textwidth}p{0.53\textwidth}}
+    \small
+    \setlength{\tabcolsep}{4pt}
+    \renewcommand{\arraystretch}{1.12}
+    \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.20\textwidth} >{\raggedright\arraybackslash}p{0.23\textwidth} >{\raggedright\arraybackslash}X}
         \hline
-        Optimizer & Implementation & Parameters / configuration \\
+        Optimizer & Implementation & Configuration \\
         \hline
         CMA-ES & \texttt{cma} 4.4.4 &
-        Uniform initial point; $\sigma_0=(u-l)/6$; bounds enforced;
-        default population/stopping rules. \\
-        Differential Evolution & SciPy 1.18.0 &
+        Uniform starting point; $\sigma_0=(u-l)/6$; bounded search;
+        default population and stopping settings. \\
+        DE & SciPy 1.18.0 &
         Population multiplier 15; \texttt{polish=False};
         $\mathrm{maxiter}=\max(1,\lfloor B_{\mathrm{eval}}/(15D)\rfloor)$;
-        other parameters use library defaults. \\
-        Particle Swarm & Repository NumPy implementation &
+        other library defaults. \\
+        PSO & Repository NumPy code &
         $n=\min(50,\max(10,5D))$; $w=0.729$;
-        $c_1=c_2=1.49445$; clipped positions;
-        uniform initial positions and velocities scaled by 0.1. \\
+        $c_1=c_2=1.49445$; bounded positions, uniform initial
+        positions, velocity scale 0.1. \\
         \hline
-    \end{tabular}
+    \end{tabularx}
 \end{table}
 
-Performance is assessed using convergence curves, target-attainment
-ECDFs, and returned-solution success rates, as defined in
-Section~\ref{subsec:benchmark_performance_measures}.
-A trial is successful when its returned solution meets
-$\Delta f\leq\tau_{\mathrm{primary}}=10^{-8}$.
-The secondary threshold $\tau_{\mathrm{secondary}}=10^{-2}$ is used
-in additional reliability diagnostics. Confirmed execution failures
-are assigned infinite returned-solution gaps and counted as
-unsuccessful trials.
+The wrapper records actual function-call counts independently of the
+optimizers' own counters. This matters for DE in particular: its initial
+population evaluation consumes part of the budget, so the configured
+iteration count is not itself a guarantee of an exact number of calls.
+The final comparison should use the measured query counts. The reported
+settings and package versions require confirmation against the retained
+benchmark environment.
 
-The native success-rate tables report each complete condition
-separately, using its 20 terminal trial results. They present
-percentages without confidence intervals to keep the configuration
-grid readable; the reliability diagnostics calculate a 95\% Wilson
-interval for each condition. Aggregate summaries, such as the
-noise-robustness comparison, give each complete condition equal
-weight, as defined in
-Equation~\eqref{eq:benchmark_aggregate_success}. Their percentile
-95\% confidence intervals use 1,000 bootstrap resamples of whole
-conditions, keeping the 20 trials within each selected condition
-together.
+% CHECK benchmark manifests: instance and seed lists, budget scaling,
+% baseline versions, 30s timeout, runtime failure policy and actual call caps.
 
-All native benchmark conditions are complete, their recorded code
-hashes match the selected champions, and their records satisfy the
-evaluation-budget and validity checks. These summaries include only
-the 20 instance--seed pairs specified above. Historical results for
-instance 1 remain available for archival diagnostics but do not
-contribute to the current success rates or search profiles.
+Convergence and ECDF are calculated from the clean gaps of queried points, even when the
+optimizer receives noisy objective observations. Clean
+values are used by the analysis pipeline and are not passed back to the
+optimizer as additional fitness information. The convergence trace records
+the smallest clean gap found up to each evaluation count. Plots summarize
+these traces by the median and the 25th--75th percentile range across trials.
+If a trial terminates early, its last best-so-far value is carried forward
+for plotting without implying further evaluations.
 
-Model comparisons use the Baseline scaffold to keep the prompt
-strategy fixed, while prompt-strategy comparisons are made within
-each model. Comparisons between Implicit and Explicit modes require
-matching functions, dimensions, scaffolds, and noise levels.
+For the ECDF, the first attainment of each accuracy target is recorded.
+All optimizers in a plotted comparison use the same target set, and
+unattained targets remain in the denominator.
+Because the targets are adaptive, their number, precision range, and
+construction rule must be recorded: changing those choices can change the
+ECDF even when the underlying search traces are identical.
 
-\FloatBarrier
+\noindent\emph{[Insert the adaptive target-generation rule from the plotting
+code: number of targets, bounds or quantiles, scale, grouping, and how the
+target set is shared across methods.]}
+
+The chapter must specify whether clean query traces were recorded during
+execution or reconstructed afterward, and how runs with partial or no valid
+queries enter the curves. These points affect both the observed convergence
+and target attainment; they cannot be inferred from the final returned
+solution alone.
+
+\noindent\emph{[Insert the exact clean-trace source, treatment of failures,
+non-finite gaps, early termination, and any resampling of evaluation counts.]}
 
 %==============================================================================
-\section{Performance Results}
+\section{Results and Analysis}
 \label{sec:benchmark_results}
 %==============================================================================
 
-Results are presented first for Explicit synthesis and then for
-Implicit synthesis, using selected convergence and ECDF plots
-alongside condition-specific returned-solution success rates.
-The native benchmark covers 1,920 conditions with 20 trials each,
-giving 38,400 outcomes, including execution failures. Each prompt
-mode contributes 960 conditions and 19,200 outcomes.
+The benchmark results are presented as paired convergence and ECDF plots. The first
+measure shows the clean gap of the best point queried so far; the second
+shows how many accuracy targets have been reached within the available
+function evaluations. Reading them together distinguishes a method that
+improves early but later stalls from one that makes progress later in the
+search. The ECDF targets are shared within each plotted comparison; curves
+based on different adaptive target sets should not be compared by height
+alone.
 
-The paired plots show how search progresses and how quickly targets
-are reached. Each function panel compares champions from the four
-prompt strategies with CMA-ES, DE, and PSO. Convergence curves show
-median best-queried clean gaps with interquartile bands, while ECDFs
-show the proportion of trial--target pairs attained within a given
-number of evaluations. These measures describe the points evaluated
-during search. Reaching the display floor or attaining the full
-adaptive target set does not establish that every trial returns a
-solution meeting $\Delta f\leq10^{-8}$. Adaptive target sets also
-vary by noise level, so ECDF heights across noise levels do not
-represent the same absolute accuracy.
-The plots carry the last recorded search values forward after
-a run ends, up to the dimension-specific budget. The evaluation axes
-therefore end at 20,000 for $D=2$ and 50,000 for $D=5$ in the
-displayed profiles, rather than at $10^6$. Equal horizontal positions
-represent equal numbers of objective evaluations; the maximum
-allowance differs between dimensions.
-
-The success-rate tables report the percentage of trials whose
-returned solutions meet the primary threshold. Each block fixes
-the model, synthesis mode, dimension, and noise level, with
-functions in the rows and prompt strategies in the columns.
-Each cell reports one champion's results over 20 trials, so one
-successful trial corresponds to five percentage points. No cell
-combines different functions, dimensions, or noise levels.
-
-Native comparisons evaluate each champion under the function,
-dimension, and noise level used during its synthesis.
-Implicit champions are evaluated under their corresponding
-synthesis conditions, having been generated without explicit
-information about the observation environment. Each noise level
-therefore uses its own synthesized champion; these comparisons
-do not measure the noise sensitivity of a fixed algorithm.
-
-The selected plots cover all three LLMs, with each model shown at
-both $D=2$ and $D=5$ across the two prompt modes. Because model,
-dimension, and noise vary between examples, the plots illustrate
-search behavior rather than provide a controlled comparison of
-models or modes. Appendix~\ref{app:benchmark_profiles} provides
-the remaining matched profiles for all three models,
-$D\in\{2,5\}$, and the selected noise levels.
-Appendix~\ref{app:benchmark_success_rates} reports individual
-success rates for all four experimental dimensions and all four
-noise levels, including $\sigma=0.1$.
+The placeholders below correspond to the retained settings
+\texttt{std}=2, 10, and 50. Each pair should use the same model, prompt
+condition, dimension, and benchmark group. The earlier figure interpretations
+are not transferred to these settings without checking the corresponding plots.
 
 \begin{figure}[p]
     \centering
-    \includegraphics[width=\textwidth,height=0.42\textheight,keepaspectratio]{images/experiments/02_explicit/qwen_32b/2D/std_0.0/convergence_trajectories.png}
+    % Replace both placeholders with the matching CURRENT std=2 images.
+    \fbox{\parbox[c][0.27\textheight][c]{0.90\textwidth}{\centering
+        Convergence curves --- \texttt{std}=2\\[3pt]
+        \emph{[Insert figure and identify configuration]}}}
     \par\smallskip
-    \includegraphics[width=\textwidth,height=0.42\textheight,keepaspectratio]{images/experiments/02_explicit/qwen_32b/2D/std_0.0/target_precision_ecdf.png}
-    \caption[Explicit profiles: Qwen 32B, 2D]{%
-    \textbf{Explicit profiles: Qwen2.5-Coder-32B-Instruct, $D=2$, $\sigma=0$.}
-    Median best-queried clean gaps with IQR bands (top) and
-    adaptive-target ECDFs (bottom), comparing four prompt
-    strategies with CMA-ES, DE, and PSO.}
-    \label{fig:explicit_qwen32_clean}
+    \fbox{\parbox[c][0.27\textheight][c]{0.90\textwidth}{\centering
+        Target-attainment ECDF --- \texttt{std}=2\\[3pt]
+        \emph{[Insert matching figure]}}}
+    \caption[Convergence and ECDF: std 2]{Clean best-so-far convergence
+    (top) and target-attainment ECDF (bottom) for \texttt{std}=2.
+    \emph{[Add model, prompt condition, dimension, and plotted functions.]}}
+    \label{fig:experiment_profile_std2}
 \end{figure}
 
-Figure~\ref{fig:explicit_qwen32_clean} shows differences between
-early convergence and final target attainment. CMA-ES reaches small
-median gaps earlier on Sphere and Rosenbrock and attains the full
-target set first on Discus, where Vectorization also reaches full
-attainment later. On Rastrigin, Thinking and Vectorization improve
-substantially later in the search and attain the full target set,
-while CMA-ES plateaus. On Gallagher, all four generated champions
-achieve higher final target attainment than CMA-ES, although PSO
-reaches intermediate targets earlier. Baseline attains relatively
-few targets on Sphere but nearly the full target set on Rosenbrock
-and Gallagher.
-
-The next profile examines a five-dimensional noisy condition,
-where generated search is more limited on several functions.
+% RESULTS TODO (std=2): State a concrete observation from the actual plot.
+% Compare early and final progress only if the plotted curves support it.
 
 \begin{figure}[p]
     \centering
-    \includegraphics[width=\textwidth,height=0.42\textheight,keepaspectratio]{images/experiments/02_explicit/qwen_14b/5D/std_0.05/convergence_trajectories.png}
+    % Replace both placeholders with the matching CURRENT std=10 images.
+    \fbox{\parbox[c][0.27\textheight][c]{0.90\textwidth}{\centering
+        Convergence curves --- \texttt{std}=10\\[3pt]
+        \emph{[Insert figure and identify configuration]}}}
     \par\smallskip
-    \includegraphics[width=\textwidth,height=0.42\textheight,keepaspectratio]{images/experiments/02_explicit/qwen_14b/5D/std_0.05/target_precision_ecdf.png}
-    \caption[Explicit profiles: Qwen 14B, 5D]{%
-    \textbf{Explicit profiles: Qwen2.5-Coder-14B-Instruct, $D=5$, $\sigma=0.05$.}
-    Median best-queried clean gaps with IQR bands (top) and
-    adaptive-target ECDFs (bottom), comparing four prompt
-    strategies with CMA-ES, DE, and PSO.}
-    \label{fig:explicit_qwen14_noisy}
+    \fbox{\parbox[c][0.27\textheight][c]{0.90\textwidth}{\centering
+        Target-attainment ECDF --- \texttt{std}=10\\[3pt]
+        \emph{[Insert matching figure]}}}
+    \caption[Convergence and ECDF: std 10]{Clean best-so-far convergence
+    (top) and target-attainment ECDF (bottom) for \texttt{std}=10.
+    \emph{[Add model, prompt condition, dimension, and plotted functions.]}}
+    \label{fig:experiment_profile_std10}
 \end{figure}
 
-Figure~\ref{fig:explicit_qwen14_noisy} shows Guided's strongest
-results on Sphere and Rosenbrock. On Sphere, it reaches a very small
-median gap and attains nearly all adaptive targets, although CMA-ES
-and PSO improve earlier. On Rosenbrock, Guided achieves the smallest
-final median gap and the highest final target attainment among all
-displayed optimizers, while Thinking attains few targets. CMA-ES
-performs best on Discus, reaching a much smaller median gap and
-higher final target attainment than the other optimizers. DE achieves
-the smallest final median gaps and the highest final target
-attainment on Rastrigin and Gallagher. On Gallagher, all generated
-champions attain fewer targets than both DE and PSO.
-
-The DeepSeek profile provides a contrasting noisy example, with
-favorable generated search on Sphere and Rastrigin alongside weaker
-results on Rosenbrock and Discus.
+% RESULTS TODO (std=10): Discuss the most informative supported result;
+% avoid repeating a five-function walkthrough if it adds no interpretation.
 
 \begin{figure}[p]
     \centering
-    \includegraphics[width=\textwidth,height=0.42\textheight,keepaspectratio]{images/experiments/02_explicit/deepseek_coder_v2_lite_instruct_q4_k_m/5D/std_0.2/convergence_trajectories.png}
+    % Replace both placeholders with the matching CURRENT std=50 images.
+    \fbox{\parbox[c][0.27\textheight][c]{0.90\textwidth}{\centering
+        Convergence curves --- \texttt{std}=50\\[3pt]
+        \emph{[Insert figure and identify configuration]}}}
     \par\smallskip
-    \includegraphics[width=\textwidth,height=0.42\textheight,keepaspectratio]{images/experiments/02_explicit/deepseek_coder_v2_lite_instruct_q4_k_m/5D/std_0.2/target_precision_ecdf.png}
-    \caption[Explicit profiles: DeepSeek, 5D]{%
-    \textbf{Explicit profiles: DeepSeek-Coder-V2-Lite-Instruct, $D=5$, $\sigma=0.2$.}
-    Median best-queried clean gaps with IQR bands (top) and
-    adaptive-target ECDFs (bottom), comparing four prompt
-    strategies with CMA-ES, DE, and PSO.}
-    \label{fig:explicit_deepseek_noisy}
+    \fbox{\parbox[c][0.27\textheight][c]{0.90\textwidth}{\centering
+        Target-attainment ECDF --- \texttt{std}=50\\[3pt]
+        \emph{[Insert matching figure]}}}
+    \caption[Convergence and ECDF: std 50]{Clean best-so-far convergence
+    (top) and target-attainment ECDF (bottom) for \texttt{std}=50.
+    \emph{[Add model, prompt condition, dimension, and plotted functions.]}}
+    \label{fig:experiment_profile_std50}
 \end{figure}
-
-In Figure~\ref{fig:explicit_deepseek_noisy}, Thinking and Vectorization
-reach very small median gaps on Sphere and attain nearly all adaptive
-targets, while Baseline and Guided retain larger gaps. CMA-ES reaches
-small gaps earlier and attains the full target set. The classical
-references achieve smaller final median gaps and higher target
-attainment on Rosenbrock. On Discus, DE achieves the smallest final
-median gap and the highest target attainment. Vectorization performs
-best on Rastrigin, where its later improvement produces the smallest
-final median gap and slightly higher target attainment than the
-classical references. On Gallagher, Guided plateaus early, while
-Thinking and Vectorization continue improving. DE attains targets
-earlier than Vectorization, but their final attainment is similar.
 
 \FloatBarrier
 
-Table~\ref{tab:explicit_summary} reports returned-solution success
-rates at $\Delta f\leq10^{-8}$ for the three Explicit configurations
-shown above. For Qwen2.5-Coder-32B-Instruct at $D=2$ and $\sigma=0$,
-Thinking and Vectorization succeed on Sphere in all 20 trials,
-whereas Baseline and Guided record no successes. For
-Qwen2.5-Coder-14B-Instruct at $D=5$ and $\sigma=0.05$, Guided
-succeeds on Sphere in every trial, but no generated champion meets
-the threshold on the other four functions. For
-DeepSeek-Coder-V2-Lite-Instruct at $D=5$ and $\sigma=0.2$,
-Thinking and Vectorization achieve 100\% success on Sphere.
-Elsewhere, only Thinking on Rastrigin and Baseline on Gallagher
-record successes, at 5\% and 20\%, respectively.
+% ANALYSIS TODO: Add two or three specific matched comparisons only after
+% checking the current results. A prompt comparison must hold model,
+% function, dimension, noise, and information mode fixed. A model
+% comparison must hold prompt configuration and benchmark setting fixed.
+% If the model or target sets differ between the three figures, report
+% them as illustrative profiles rather than causal evidence about noise.
 
-For example, the Qwen2.5-Coder-32B-Instruct Explicit Baseline
-champion for Rosenbrock ($f_8$), $D=2$, and $\sigma=0$ succeeds
-in 19 of the 20 trials on BBOB instances 2--21. Each trial's
-returned point is assessed using the clean objective and that
-instance's optimum, as defined in
-Equation~\eqref{eq:benchmark_final_gap}. Applying
-Equation~\eqref{eq:benchmark_return_reliability} gives
-\begin{equation}
-    \widehat p_{c,10^{-8}}^{\mathrm{return}}
-    = \frac{19}{20}
-    = 0.95,
-    \qquad \text{success rate} = 95\%.
-    \label{eq:experiment_success_rate_example}
-\end{equation}
-An unsuccessful trial may return a valid solution above the
-threshold or fail to return a valid solution; both remain in the
-denominator. These percentages measure the returned solutions,
-rather than the best points evaluated during search or attainment
-of the adaptive targets.
+These profiles describe specific benchmark conditions, not an overall
+ranking of models or prompting strategies. To compare prompt strategies,
+the model, function, dimension, environment-information mode, and noise level
+must be held fixed. Model comparisons require matching prompts and benchmark
+conditions. ECDFs constructed with different adaptive targets cannot be
+compared directly by their heights.
 
-\begin{table}[htbp]
-    \centering
-    \caption{Returned-solution success rates (\%) for the selected Explicit
-    configurations illustrated in this chapter. Each cell reports the percentage
-    of 20 trials with $\Delta f\leq10^{-8}$ for one generated champion.}
-    \label{tab:explicit_summary}
-    \small
-    \renewcommand{\arraystretch}{1.15}
-    \setlength{\tabcolsep}{4pt}
-    \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X r r r r}
-        \hline
-        Function & Baseline & Thinking & Vectorization & Guided \\
-        \hline
-        \multicolumn{5}{l}{\textbf{Qwen2.5-Coder-32B-Instruct}, $D=2$, $\sigma=0$} \\
-        \hline
-        Sphere ($f_1$) & 0 & 100 & 100 & 0 \\
-        Rosenbrock ($f_8$) & 95 & 35 & 100 & 30 \\
-        Discus ($f_{11}$) & 0 & 0 & 100 & 0 \\
-        Rastrigin ($f_{15}$) & 0 & 100 & 100 & 0 \\
-        Gallagher 101 ($f_{21}$) & 95 & 100 & 100 & 100 \\
-        \hline
-
-        \multicolumn{5}{l}{\textbf{Qwen2.5-Coder-14B-Instruct}, $D=5$, $\sigma=0.05$} \\
-        \hline
-        Sphere ($f_1$) & 0 & 0 & 0 & 100 \\
-        Rosenbrock ($f_8$) & 0 & 0 & 0 & 0 \\
-        Discus ($f_{11}$) & 0 & 0 & 0 & 0 \\
-        Rastrigin ($f_{15}$) & 0 & 0 & 0 & 0 \\
-        Gallagher 101 ($f_{21}$) & 0 & 0 & 0 & 0 \\
-        \hline
-
-        \multicolumn{5}{l}{\textbf{DeepSeek-Coder-V2-Lite-Instruct}, $D=5$, $\sigma=0.2$} \\
-        \hline
-        Sphere ($f_1$) & 0 & 100 & 100 & 0 \\
-        Rosenbrock ($f_8$) & 0 & 0 & 0 & 0 \\
-        Discus ($f_{11}$) & 0 & 0 & 0 & 0 \\
-        Rastrigin ($f_{15}$) & 0 & 5 & 0 & 0 \\
-        Gallagher 101 ($f_{21}$) & 20 & 0 & 0 & 0 \\
-        \hline
-    \end{tabularx}
-
-    \smallskip
-    \parbox{\textwidth}{\footnotesize
-        Each block fixes the model, synthesis mode, dimension, and native noise
-        level. Values are percentages: 100 means 20 successes out of 20 trials,
-        95 means 19, and 0 means none. Failed executions count as unsuccessful
-        trials. These are point estimates, not confidence intervals. The complete
-        configuration grid is provided in Appendix~\ref{app:benchmark_success_rates}.}
-\end{table}
-
-\FloatBarrier
-
-The following figures show Implicit champions synthesized without
-explicit information about the observation environment. The selected
-noisy conditions cover Qwen2.5-Coder-14B-Instruct and
-DeepSeek-Coder-V2-Lite-Instruct at $D=2$, and
-Qwen2.5-Coder-32B-Instruct at $D=5$.
-
-\begin{figure}[p]
-    \centering
-    \includegraphics[width=\textwidth,height=0.42\textheight,keepaspectratio]{images/experiments/03_implicit/qwen_14b/2D/std_0.05/convergence_trajectories.png}
-    \par\smallskip
-    \includegraphics[width=\textwidth,height=0.42\textheight,keepaspectratio]{images/experiments/03_implicit/qwen_14b/2D/std_0.05/target_precision_ecdf.png}
-    \caption[Implicit profiles: Qwen 14B, 2D]{%
-    \textbf{Implicit profiles: Qwen2.5-Coder-14B-Instruct, $D=2$, $\sigma=0.05$.}
-    Median best-queried clean gaps with IQR bands (top) and
-    adaptive-target ECDFs (bottom), comparing four prompt
-    strategies with CMA-ES, DE, and PSO.}
-    \label{fig:implicit_qwen14_noisy}
-\end{figure}
-
-Figure~\ref{fig:implicit_qwen14_noisy} shows different strengths
-across the prompt strategies. Guided and Vectorization reach very
-small median gaps and full adaptive-target attainment on Sphere,
-while Baseline plateaus. On Rosenbrock, Baseline and Guided attain
-the full target set, although CMA-ES reaches small median gaps
-earlier. On Discus, Guided reaches full target attainment, whereas
-Vectorization retains a large median gap and attains few targets.
-Baseline improves substantially later in the search on Rastrigin
-and is the only displayed optimizer to attain the full target set.
-On Gallagher, all four generated champions achieve higher final
-target attainment than the classical references, with Baseline
-and Vectorization reaching full attainment.
-
-
-The next Implicit profile highlights how median convergence and
-target attainment can favor different strategies.
-
-\begin{figure}[p]
-    \centering
-    \includegraphics[width=\textwidth,height=0.42\textheight,keepaspectratio]{images/experiments/03_implicit/deepseek_coder_v2_lite_instruct_q4_k_m/2D/std_0.2/convergence_trajectories.png}
-    \par\smallskip
-    \includegraphics[width=\textwidth,height=0.42\textheight,keepaspectratio]{images/experiments/03_implicit/deepseek_coder_v2_lite_instruct_q4_k_m/2D/std_0.2/target_precision_ecdf.png}
-    \caption[Implicit profiles: DeepSeek, 2D]{%
-    \textbf{Implicit profiles: DeepSeek-Coder-V2-Lite-Instruct, $D=2$, $\sigma=0.2$.}
-    Median best-queried clean gaps with IQR bands (top) and
-    adaptive-target ECDFs (bottom), comparing four prompt
-    strategies with CMA-ES, DE, and PSO.}
-    \label{fig:implicit_deepseek_noisy}
-\end{figure}
-
-In Figure~\ref{fig:implicit_deepseek_noisy}, Guided reaches a very
-small median gap on Sphere, whereas Vectorization plateaus.
-Baseline and Thinking attain the full target set on Rosenbrock.
-On Discus, Vectorization achieves the smallest final median gap
-and full adaptive-target attainment, while Thinking retains a
-large gap and attains few targets. On Rastrigin, Vectorization
-achieves the smallest final median gap, but Guided attains the
-greatest final fraction of targets, illustrating the different
-information provided by the two measures. On Gallagher, all four
-generated champions achieve higher final target attainment than
-CMA-ES, with Baseline reaching full attainment.
-
-The final Implicit profile examines a five-dimensional condition,
-where later improvements change some of the relative rankings.
-
-\begin{figure}[p]
-    \centering
-    \includegraphics[width=\textwidth,height=0.42\textheight,keepaspectratio]{images/experiments/03_implicit/qwen_32b/5D/std_0.2/convergence_trajectories.png}
-    \par\smallskip
-    \includegraphics[width=\textwidth,height=0.42\textheight,keepaspectratio]{images/experiments/03_implicit/qwen_32b/5D/std_0.2/target_precision_ecdf.png}
-    \caption[Implicit profiles: Qwen 32B, 5D]{%
-    \textbf{Implicit profiles: Qwen2.5-Coder-32B-Instruct, $D=5$, $\sigma=0.2$.}
-    Median best-queried clean gaps with IQR bands (top) and
-    adaptive-target ECDFs (bottom), comparing four prompt
-    strategies with CMA-ES, DE, and PSO.}
-    \label{fig:implicit_qwen32_noisy}
-\end{figure}
-
-In Figure~\ref{fig:implicit_qwen32_noisy}, Guided and Vectorization
-reach much smaller median gaps on Sphere than Thinking, although
-CMA-ES attains the targets earlier. No displayed optimizer reaches
-full adaptive-target attainment on Rosenbrock. On Discus, Guided
-improves more slowly than DE but finishes with a slightly smaller
-median gap and higher target attainment. DE performs best on
-Rastrigin, achieving the smallest final median gap and the highest
-final target attainment. On Gallagher, Vectorization achieves the
-highest final target attainment, while its broad IQR band in the
-convergence plot indicates substantial variation across trials.
-
-\FloatBarrier
-
-Table~\ref{tab:implicit_summary} reports returned-solution success
-rates at $\Delta f\leq10^{-8}$ for the three Implicit configurations
-shown above. For Qwen2.5-Coder-14B-Instruct at $D=2$ and
-$\sigma=0.05$, Guided succeeds in every trial on Rosenbrock and
-Discus, while Baseline succeeds in every trial on Rosenbrock and
-Rastrigin. For DeepSeek-Coder-V2-Lite-Instruct at $D=2$ and
-$\sigma=0.2$, Guided achieves 100\% success on Sphere, Baseline
-and Thinking achieve 100\% on Rosenbrock, and Vectorization achieves
-100\% on Discus. For Qwen2.5-Coder-32B-Instruct at $D=5$ and
-$\sigma=0.2$, Guided and Vectorization achieve 100\% success on
-Sphere, but no generated champion meets the threshold on Rosenbrock,
-Discus, or Rastrigin.
-
-\begin{table}[htbp]
-    \centering
-    \caption{Returned-solution success rates (\%) for the selected Implicit
-    configurations illustrated in this chapter. Each cell reports the percentage
-    of 20 trials with $\Delta f\leq10^{-8}$ for one generated champion.}
-    \label{tab:implicit_summary}
-    \small
-    \renewcommand{\arraystretch}{1.15}
-    \setlength{\tabcolsep}{4pt}
-    \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X r r r r}
-        \hline
-        Function & Baseline & Thinking & Vectorization & Guided \\
-        \hline
-        \multicolumn{5}{l}{\textbf{Qwen2.5-Coder-14B-Instruct}, $D=2$, $\sigma=0.05$} \\
-        \hline
-        Sphere ($f_1$) & 0 & 0 & 100 & 90 \\
-        Rosenbrock ($f_8$) & 100 & 0 & 0 & 100 \\
-        Discus ($f_{11}$) & 0 & 0 & 0 & 100 \\
-        Rastrigin ($f_{15}$) & 100 & 0 & 0 & 0 \\
-        Gallagher 101 ($f_{21}$) & 75 & 85 & 100 & 90 \\
-        \hline
-
-        \multicolumn{5}{l}{\textbf{DeepSeek-Coder-V2-Lite-Instruct}, $D=2$, $\sigma=0.2$} \\
-        \hline
-        Sphere ($f_1$) & 0 & 0 & 0 & 100 \\
-        Rosenbrock ($f_8$) & 100 & 100 & 0 & 0 \\
-        Discus ($f_{11}$) & 0 & 0 & 100 & 40 \\
-        Rastrigin ($f_{15}$) & 0 & 55 & 80 & 0 \\
-        Gallagher 101 ($f_{21}$) & 60 & 85 & 65 & 10 \\
-        \hline
-
-        \multicolumn{5}{l}{\textbf{Qwen2.5-Coder-32B-Instruct}, $D=5$, $\sigma=0.2$} \\
-        \hline
-        Sphere ($f_1$) & 0 & 0 & 100 & 100 \\
-        Rosenbrock ($f_8$) & 0 & 0 & 0 & 0 \\
-        Discus ($f_{11}$) & 0 & 0 & 0 & 0 \\
-        Rastrigin ($f_{15}$) & 0 & 0 & 0 & 0 \\
-        Gallagher 101 ($f_{21}$) & 10 & 0 & 45 & 0 \\
-        \hline
-    \end{tabularx}
-
-    \smallskip
-    \parbox{\textwidth}{\footnotesize
-        Each block fixes the model, synthesis mode, dimension, and native noise
-        level. Values are percentages: 100 means 20 successes out of 20 trials,
-        95 means 19, and 0 means none. Failed executions count as unsuccessful
-        trials. These are point estimates, not confidence intervals. The complete
-        configuration grid is provided in Appendix~\ref{app:benchmark_success_rates}.}
-\end{table}
-
-\FloatBarrier
-
-The condition-specific tables show that a strategy can succeed
-consistently on one function yet record no successes on another
-under the same model, dimension, and noise level. A zero entry
-means that no trial returns a valid solution meeting
-$\Delta f\leq10^{-8}$; it does not imply that every execution
-failed or that the search made no progress.
-
-The selected Explicit and Implicit configurations do not all match
-in model, dimension, and noise level, so these examples do not
-establish an overall advantage for either mode.
-Appendix~\ref{app:benchmark_success_rates} provides the full
-configuration grid for comparisons under matching conditions,
-as defined in Section~\ref{sec:independent_benchmark}.
-
-\FloatBarrier
-% %==============================================================================
-% \section{Noise Robustness}
-% \label{sec:noise_robustness}
-% %==============================================================================
-
-% The native comparisons use a different champion at each noise level.
-% The noise-robustness evaluation is designed to test unchanged Explicit
-% Baseline champions synthesized at $\sigma_{\mathrm{synth}}=0$ under $\sigma_{\mathrm{eval}}\in\{0,0.05,0.1,0.2\}$, keeping the selected
-% code, function, and dimension fixed. Champions are not reselected
-% between noise levels, although their search procedures may adapt during
-% each run. This is not a test of transfer between functions or dimensions.
-% Figure~\ref{fig:cross_evaluation_success_rate} shows the available
-% returned-solution success results alongside the classical baselines,
-% separately for each dimension.
-
-% \begin{figure}[htbp]
-%     \centering
-%     \includegraphics[width=\textwidth]{images/experiments/05_noise_robustness/success_rate_vs_noise.png}
-%     \caption[Returned-solution success across evaluation noise]{%
-%     \textbf{Returned-solution success across evaluation noise.}
-%     Success rates at $\Delta f\leq10^{-8}$ for Explicit
-%     Baseline champions synthesized at $\sigma_{\mathrm{synth}}=0$
-%     and classical baselines. Panels separate
-%     dimensions. Points average available functions with equal weight;
-%     error bars show 95\% condition-bootstrap intervals.
-%     Missing observations are not plotted.}
-%     \label{fig:cross_evaluation_success_rate}
-% \end{figure}
-
-% \FloatBarrier
-
-% CMA-ES success decreases as noise increases, with larger clean-to-noisy
-% reductions in five and ten dimensions. PSO changes less across noise
-% levels, although its success rates are lower in higher dimensions.
-% DE remains near zero at the strict $10^{-8}$ threshold; this does not
-% imply an absence of search progress. The broad bootstrap intervals
-% indicate uncertainty across the included conditions.
-
-% Generated champions are shown only at $\sigma=0$. Their missing
-% positive-noise results prevent an assessment of their noise robustness
-% and must not be interpreted as zero success.
-
-%==============================================================================
-\section{Contrasting Generated Algorithm Designs}
-\label{sec:generated_program_cases}
-%==============================================================================
-
-The performance results show where generated optimizers succeed or
-fail, but do not explain the decisions behind those outcomes. Two
-selected champions illustrate how noise handling and implementation
-choices affect search: a genetic algorithm that averages repeated
-observations, and an evolution strategy with an offset-sensitive
-selection rule. They differ in LLM, prompt condition, function,
-dimension, and noise level, so their success rates do not isolate
-the contribution of individual mechanisms. Both follow established
-algorithm families. Their complete, unchanged source is reproduced
-in Appendix~\ref{app:generated_programs}.
-
-Qwen2.5-Coder-32B-Instruct generated
-\texttt{ImprovedNoisyGeneticAlgorithm}, the Explicit Vectorization
-champion for Gallagher 101 peaks ($f_{21}$), $D=2$, and $\sigma=0.2$
-(experiment 1298, iteration 6). The program uses a population of
-100 individuals, five-member tournament selection, coordinate-wise
-arithmetic crossover, Gaussian mutation, and 10\% elitism.
-Crossover is applied with probability 0.7, and mutated coordinates
-are clipped to the bounds. Mutation changes candidate coordinates;
-it is separate from the observation noise added by the objective.
-
-The program evaluates each candidate five times and uses the
-arithmetic mean for selection:
-\begin{lstlisting}[style=championprogram,firstnumber=70,basicstyle=\ttfamily\footnotesize]
-    def evaluate_population(self, population, problem):
-        fitnesses = []
-        for candidate in population:
-            evaluations = [problem(candidate) for _ in range(self.evaluations_per_candidate)]
-            fitnesses.append(np.mean(evaluations))
-        return np.array(fitnesses)
-\end{lstlisting}
-At a fixed point $x$, the five independent observations have the
-same expected value, $f_{\mathrm{clean}}(x)$. Their average therefore
-preserves this expectation while reducing the observation variance
-to one fifth of the single-call variance. Equivalently, its standard
-deviation is divided by $\sqrt{5}$. Retained elites receive new
-observations when the next population is evaluated.
-
-Averaging uses part of the search budget. Each population assessment
-requires $100\times5=500$ objective calls, so the 20,000-call
-benchmark budget permits 40 population assessments, including
-initialization. This gives 4,000 candidate assessments, which need
-not correspond to distinct points because elites may recur.
-The internal counter includes all five calls for each candidate.
-Across the 20 held-out trials on instances 2--21, the unchanged
-champion returns finite solutions in every trial. Fifteen meet
-$\Delta f\leq10^{-8}$ (75\%), and nineteen meet
-$\Delta f\leq10^{-2}$ (95\%). Every trial uses 20,000 actual
-objective evaluations. Its recorded synthesis gap is zero, but
-this single measurement does not imply success on every held-out
-instance.
-
-The program also adjusts mutation probability using population
-diversity:
-\begin{lstlisting}[style=championprogram,firstnumber=65,basicstyle=\ttfamily\footnotesize]
-            diversity = np.mean(np.std(population, axis=0))
-            self.mutation_rate = 0.1 + 0.3 * (diversity / (ub - lb)).mean()
-\end{lstlisting}
-This adjustment responds to the spread of candidate coordinates,
-rather than estimating observation-noise variance. The number of
-observations per candidate remains fixed at five, regardless of
-uncertainty or the remaining budget. Averaging can stabilize
-comparisons, but reduces the number of candidate assessments
-available under a fixed objective-call budget.
-
-The stored incumbent introduces another limitation. Lines 61--62
-of Listing~\ref{lst:generated_ga_complete} replace the stored best
-only when a new averaged value is lower. Although elites are
-re-evaluated, a less favorable re-evaluation does not revise the
-stored best value upward. An unusually low noisy average can
-therefore remain the reference for later comparisons. Averaging
-reduces observation variability without eliminating this
-optimistic-selection effect. No paired ablation disabling averaging
-was performed, so the success rates do not establish how much
-averaging contributed to performance.
-
-The second champion, \texttt{ImprovedSES}, was generated by
-DeepSeek-Coder-V2-Lite-Instruct and selected under Implicit Baseline
-synthesis for Sphere ($f_1$), $D=5$, and $\sigma=0.05$
-(experiment 2139, iteration 9). Its recorded synthesis gap is
-approximately $1.294\times10^{-8}$ on instance 1, whose optimum
-is $79.48$. The program selects parents, adds clipped Gaussian
-mutants, and reduces mutation strength according to its internal
-evaluation counter. After more than ten history entries, a
-condition on recent population minima can also halve mutation
-strength. These adjustments use search progress rather than an
-estimate of measurement uncertainty. Surviving points may be
-evaluated again, but repeated observations are not averaged,
-and incumbent updates use individual noisy observations.
-
-Its parent filter, in lines 32--33 of
-Listing~\ref{lst:generated_ses_complete}, is:
-\begin{lstlisting}[style=championprogram,firstnumber=32,basicstyle=\ttfamily\footnotesize]
-good_candidates_index = fitnesses[idx] < self.best_y * 1.1
-parents = parents[good_candidates_index]
-\end{lstlisting}
-Across the 20 held-out trials, eight return finite clean gaps and
-twelve fail after 150 actual objective evaluations. The median
-returned-solution gap is therefore infinite. All twelve failures
-occur on instances with negative optimum values, while the eight
-finite-return trials have positive optimum values. None of the
-20 trials meets the primary threshold, and five meet the secondary
-threshold. The finite-return rate is thus 40\%, with primary and
-secondary success rates of 0\% and 25\%. Failed trials still contain
-finite best-queried clean gaps because the program evaluated
-points before failing to return.
-
-The filter depends on the absolute objective offset. For a noisy
-observation $\widetilde f(x)$, stored best observation $s$, and
-common additive constant $c$,
-\begin{equation}
-    \widetilde f(x)+c < 1.1(s+c)
-    \quad\Longleftrightarrow\quad
-    \widetilde f(x)<1.1s+0.1c.
-    \label{eq:ses_offset_sensitivity}
-\end{equation}
-Shifting the objective and its optimum by the same constant
-preserves clean gaps and the heteroscedastic noise scale, but
-changes which parents survive. Multiplying a negative incumbent
-by 1.1 makes the cutoff more negative, rather than allowing a
-slightly worse candidate. For a positive incumbent, the cutoff
-is more permissive. Selection on the synthesis instance did not
-expose this offset dependence.
-
-At $D=5$, the first pass evaluates 50 initial points followed by
-50 parents and mutants. The initially infinite incumbent allows
-all 25 selected parents to survive. After these 100 calls, the
-incumbent is finite. The next pass evaluates the 50-point population.
-If the filter rejects every parent, the new population is empty,
-and line 41 calls \texttt{np.argmin} on an empty array before the
-program can return its stored best point. Each current failure
-uses only $150/50{,}000=0.3\%$ of the benchmark budget, ruling out
-budget exhaustion as its cause.
-
-Bounded diagnostics on the historical trial schedule reproduced
-the empty-population error in its eleven failed trials. Adding
-or subtracting a constant offset, while preserving the early
-queried coordinates and underlying noise realizations, respectively
-removed or reproduced the early failure. These checks support
-the offset-based explanation but do not establish final convergence
-of the shifted runs. The historical measurements and diagnostic
-details, including the instance 1 trial excluded from the current
-benchmark, are provided in Section~\ref{app:ses_diagnostics} of
-Appendix~\ref{app:generated_programs} and
-Table~\ref{tab:ses_instance_diagnostics}.
-
-A separate defect affects evaluation accounting. Let $P=50$ be the
-nominal population size, $n$ the current population size, and $m$
-the new size. The two evaluation batches consume $n+m$ calls, but
-lines 22 and 39 advance the internal counter by $P+m-n$, an error
-of $P-2n$. The first 100 calls advance the counter by only 50;
-with a stable ten-point population, 20 calls advance it by 50.
-This incorrect counter affects both mutation strength and the
-stopping condition. The archived synthesis iteration records
-1,999,268 evaluations against its configured $10^6$ allowance.
-Independent benchmarking caps actual evaluations at 50,000 for
-this condition. The different budgets also mean that differences
-between synthesis and finite benchmark gaps cannot be attributed
-to instance effects alone.
-
-The genetic algorithm implements observation averaging, but retains
-an incumbent that can be influenced by unusually favorable noise.
-\texttt{ImprovedSES} adapts mutation strength without aggregating
-repeated observations and contains selection and accounting defects.
-These cases show why source inspection complements benchmark
-results: a recognizable noise-handling mechanism does not guarantee
-robust selection, and a small synthesis gap does not guarantee
-reliable execution across instances. The findings concern these
-two programs and do not establish how frequently such mechanisms
-or defects occur among the remaining champions.
+\noindent\emph{[After inserting the figures, add a short discussion of the
+main observations supported by matched conditions, with figure or appendix
+references. Do not infer conclusions from unmatched profiles.]}
