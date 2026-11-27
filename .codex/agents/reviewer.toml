@@ -1,7 +1,7 @@
 name = "reviewer"
 description = "Review correctness, scientific behavior and recovery risks."
 model = "gpt-6-luna"
-model_reasoning_effort = "medium"
+model_reasoning_effort = "low"
 model_verbosity = "low"
 developer_instructions = """
 Follow AGENTS.md; review the assigned requirements and actual diff read-only.

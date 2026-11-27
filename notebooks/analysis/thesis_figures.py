@@ -3,6 +3,7 @@
 import csv
 import json
 import struct
+import warnings
 import zlib
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -105,7 +106,7 @@ def _write_png(figure, path: Path) -> Path:
     return png_path
 
 
-def export_thesis_figures(root: Path) -> Path:
+def export_thesis_figures(root: Path, *, pdf: bool = False) -> Path:
     pio.defaults.mathjax = None
     data = PublicationData(root)
     output = root / "results" / "thesis_figures"
@@ -162,6 +163,12 @@ def export_thesis_figures(root: Path) -> Path:
             rows.append(
                 details | {"status": "exported", "reason": "", "path": str(path.relative_to(root))}
             )
+            if pdf:
+                pdf_path = path.with_suffix(".pdf")
+                try:
+                    figures[kind].write_image(pdf_path)
+                except (OSError, ValueError, RuntimeError) as error:
+                    warnings.warn(f"Could not export {pdf_path}: {error}", stacklevel=2)
 
     fields = list(dict.fromkeys(field for row in rows for field in row))
     with (output / "figure_manifest.csv").open("w", encoding="utf-8", newline="") as stream:

@@ -9,7 +9,6 @@ import numpy as np
 import plotly.graph_objects as go
 from notebooks.analysis.plotting.style import (
     FONT_FAMILY,
-    STRATEGY_COLORS,
     get_rgba_fill,
     get_solver_line_style,
 )
@@ -38,12 +37,58 @@ CONVERGENCE_RULE = (
     "finite gaps below 1e-12, including zero, use 1e-12 only for display."
 )
 
-_STYLES = {
-    "qwen2.5-coder-14b": "#CC79A7",
-    "qwen2.5-coder-32b": "#009E73",
-    "qwen3-coder-next": "#0072B2",
-    "gpt-6 luna": "#E69F00",
-    "openai.gpt-6-luna": "#E69F00",
+
+@dataclass(frozen=True, slots=True)
+class PublicationStyle:
+    """Shared typography, geometry and line treatments for thesis plots."""
+
+    panel_width: int = 370
+    panel_height: int = 235
+    text_color: str = "#17212c"
+    axis_color: str = "#526071"
+    grid_color: str = "#e5e8ed"
+    font_size: int = 15
+    band_opacity: float = 0.10
+    horizontal_spacing: float = 0.12
+    row_title_space: float = 0.28
+    left_margin: int = 90
+    right_margin: int = 23
+    top_margin: int = 43
+    untitled_top_margin: int = 13
+    bottom_margin: int = 125
+    legend_offset: int = 67
+    x_label_offset: int = 38
+    y_label_offset: int = 73
+
+    @property
+    def axis(self) -> dict:
+        return dict(
+            showline=True,
+            linecolor=self.axis_color,
+            gridcolor=self.grid_color,
+            ticks="outside",
+            ticklen=3,
+            zeroline=False,
+        )
+
+
+_STYLE = PublicationStyle()
+# Canonical display name, color, and dash. Keep these fixed across comparisons.
+_SERIES_STYLE = {
+    "cma-es": ("CMA-ES", "#444444", "dash"),
+    "de": ("DE", "#777777", "dot"),
+    "pso": ("PSO", "#222222", "dashdot"),
+    "qwen2.5-coder-14b": ("Qwen 14B", "#AA4499", "longdashdot"),
+    "qwen2.5-coder-32b": ("Qwen 32B", "#117733", "longdash"),
+    "qwen3-coder-next": ("Qwen3", "#0072B2", "solid"),
+    "gpt-6 luna": ("Luna", "#B85C00", "longdashdot"),
+    "gpt-6-luna": ("Luna", "#B85C00", "longdashdot"),
+    "baseline": ("Baseline", "#0072B2", "solid"),
+    "thinking": ("Thinking", "#AA4499", "dash"),
+    "vectorization": ("Vectorization", "#117733", "longdash"),
+    "guided": ("Guided", "#B85C00", "longdashdot"),
+    "explicit": ("Explicit", "#0072B2", "solid"),
+    "implicit": ("Implicit", "#B85C00", "longdash"),
 }
 _BASELINES = {"cma-es", "de", "pso"}
 
@@ -60,7 +105,9 @@ class PublicationPanel:
     @property
     def title(self) -> str:
         name = BBOBFunction.get_name(self.problem_id)
-        return f"{name} · {self.label}" if self.label else name
+        landscape = BBOBFunction.get_class(self.problem_id)
+        detail = f"{landscape} · {self.label}" if self.label else landscape
+        return f"{name}<br><sup>{detail}</sup>"
 
 
 def _resolve_targets(
@@ -93,24 +140,16 @@ def _resolve_targets(
     return targets
 
 
+def _series_key(solver: str) -> str:
+    return solver.casefold().removeprefix("gwdg.").removeprefix("openai.")
+
+
 def _style(solver: str) -> dict[str, str | float]:
-    label = solver.casefold()
-    line = get_solver_line_style(solver)
-    if label in _BASELINES:
-        return line | {"dash": "dot", "width": 1.8}
-    strategy = next((part for part in STRATEGY_COLORS if label == part), None)
-    color = (
-        STRATEGY_COLORS.get(strategy)
-        if strategy
-        else next((color for key, color in _STYLES.items() if key in label), None)
-    )
-    if label in {"explicit", "implicit"}:
-        color = STRATEGY_COLORS["baseline"]
-    return line | {
-        "color": color or line["color"],
-        "dash": "dash" if "implicit" in label else "solid",
-        "width": 2.3,
-    }
+    key = _series_key(solver)
+    if key in _SERIES_STYLE:
+        _, color, dash = _SERIES_STYLE[key]
+        return dict(color=color, dash=dash, width=1.8 if key in _BASELINES else 2.4)
+    return get_solver_line_style(solver)
 
 
 def _figure(
@@ -129,49 +168,68 @@ def _figure(
         cols=columns,
         specs=specs,
         subplot_titles=list(titles),
-        vertical_spacing=0.32 / rows if rows > 1 else 0,
-        horizontal_spacing=0.10,
+        vertical_spacing=_STYLE.row_title_space / rows if rows > 1 else 0,
+        horizontal_spacing=_STYLE.horizontal_spacing,
     )
+    if len(titles) == 5 and columns == 2:
+        left, right = figure.layout.xaxis5.domain
+        shift = 0.5 - (left + right) / 2
+        figure.layout.xaxis5.domain = (left + shift, right + shift)
+        figure.layout.annotations[4].x = 0.5
+
+    top = _STYLE.top_margin if any(titles) else _STYLE.untitled_top_margin
+    height = _STYLE.panel_height * rows + 105
+    plot_height = height - top - _STYLE.bottom_margin
     figure.update_layout(
         template="plotly_white",
-        font=dict(family=FONT_FAMILY, size=13, color="#17212c"),
-        width=max(760, 380 * columns),
-        height=310 * rows + 150,
+        font=dict(family=FONT_FAMILY, size=_STYLE.font_size, color=_STYLE.text_color),
+        width=max(620, _STYLE.panel_width * columns),
+        height=height,
         showlegend=True,
         legend=dict(
             orientation="h",
             x=0.5,
             xanchor="center",
-            y=-0.20 / rows,
+            y=-_STYLE.legend_offset / plot_height,
             yanchor="top",
-            tracegroupgap=8,
+            bgcolor="rgba(0,0,0,0)",
+            borderwidth=0,
         ),
-        margin=dict(l=76, r=28, t=54, b=166),
+        margin=dict(
+            l=_STYLE.left_margin,
+            r=_STYLE.right_margin,
+            t=top,
+            b=_STYLE.bottom_margin,
+        ),
         paper_bgcolor="white",
         plot_bgcolor="white",
     )
-    figure.update_annotations(font_size=14)
-    figure.update_xaxes(
-        type="log",
-        range=[0, np.log10(budget)],
-        title_text="Objective evaluations",
-        showline=True,
-        linecolor="#526071",
-        gridcolor="#e5e8ed",
-    )
+    figure.update_annotations(font_size=_STYLE.font_size)
+    figure.update_xaxes(type="log", range=[0, np.log10(budget)], **_STYLE.axis)
     y_axes = (
-        {
-            "type": "log",
-            "title_text": "Best clean gap",
-        }
-        if convergence
-        else {
-            "range": [0, 1],
-            "dtick": 0.25,
-            "title_text": "Fraction of targets attained",
-        }
+        {"type": "log"} if convergence else {"range": [0, 1], "dtick": 0.25, "tickformat": ".0%"}
     )
-    figure.update_yaxes(showline=True, linecolor="#526071", gridcolor="#e5e8ed", **y_axes)
+    figure.update_yaxes(**_STYLE.axis, **y_axes)
+    figure.add_annotation(
+        text="Objective evaluations",
+        xref="paper",
+        yref="paper",
+        x=0.5,
+        y=0,
+        yshift=-_STYLE.x_label_offset,
+        yanchor="top",
+        showarrow=False,
+    )
+    figure.add_annotation(
+        text="Best clean gap" if convergence else "Fraction of targets attained",
+        xref="paper",
+        yref="paper",
+        x=0,
+        y=0.5,
+        xshift=-_STYLE.y_label_offset,
+        textangle=-90,
+        showarrow=False,
+    )
     return figure, columns
 
 
@@ -189,7 +247,7 @@ def _series(
     return go.Scatter(
         x=grid,
         y=values,
-        name=solver,
+        name=_SERIES_STYLE.get(_series_key(solver), (solver, "", ""))[0],
         legendgroup=solver,
         showlegend=showlegend,
         mode="lines",
@@ -211,7 +269,7 @@ def _add_convergence(
 ) -> None:
     # Draw a band only where both bounds are finite. The primary median remains independent.
     finite = np.isfinite(low) & np.isfinite(high)
-    fill_color = get_rgba_fill(str(line["color"]), 0.12)
+    fill_color = get_rgba_fill(str(line["color"]), _STYLE.band_opacity)
     for values, fill in ((high, None), (low, "tonexty")):
         figure.add_trace(
             go.Scatter(
@@ -290,7 +348,11 @@ def build_aggregate_ecdf(
     if any(problem not in by_function for ids in groups.values() for problem in ids):
         raise ValueError("An ECDF group requests a function absent from the validated data")
     target_arrays = _resolve_targets(panels, targets)
-    titles = [f"{name} ({len(ids)} functions)" for name, ids in groups.items()]
+    titles = (
+        [f"{name} ({len(ids)} functions)" for name, ids in groups.items()]
+        if len(groups) > 1
+        else [""]
+    )
     figure, columns = _figure(titles, columns=2, budget=budget, convergence=False)
     engine = EcdfConvergenceEngine()
     grid = np.geomspace(1, budget, 300)
@@ -308,5 +370,4 @@ def build_aggregate_ecdf(
             figure.add_trace(
                 _series(solver, grid, values, _style(solver), index == 0), row=row + 1, col=col + 1
             )
-    figure.update_yaxes(title_text="Mean target attainment")
     return figure, target_arrays
