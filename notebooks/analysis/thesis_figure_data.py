@@ -1,0 +1,288 @@
+"""Read-only validation and trial alignment for publication figures."""
+
+import hashlib
+import json
+import sqlite3
+from collections import defaultdict, deque
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from benchmark.application.select_champions import ChampionSelectionService
+from benchmark.domain.benchmark_results import executed_trial_count
+from benchmark.domain.services.condition_status import inspect_condition
+from benchmark.domain.trial_schedule import matching_trial_indices
+from benchmark.domain.vos import RunTrace
+from benchmark.infra.io.trace_repository import IOHTraceReader
+
+BUDGET = 100_000
+SCHEDULE = tuple((instance, 42 + instance) for instance in range(2, 22))
+BASELINES = frozenset({"cmaes", "de", "pso"})
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedSeries:
+    runs: list[RunTrace]
+    metadata: dict[str, object]
+
+
+class PublicationData:
+    """Select exact native champions and align traces with recorded trial identities."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root.resolve()
+        self.trace_root = self.root / "results/ioh_traces"
+        uri = (self.root / "data/db.sqlite3").as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            candidates = pd.read_sql_query(
+                """
+                SELECT e.llm_name,e.problem_id,e.dim,e.mode,e.noise_std,e.prompt_strategy,
+                    e.noise_model,e.id AS experiment_id,i.id AS iteration_id,i.algorithm_name,
+                    i.final_error,i.evaluations_used,i.code_path
+                FROM experiments e JOIN iterations i ON i.experiment_id=e.id
+                WHERE e.status='completed' AND i.final_error IS NOT NULL
+                ORDER BY e.llm_name,e.problem_id,e.dim,e.prompt_strategy,e.mode,e.noise_std,i.id
+                """,
+                db,
+            )
+        self.noise_models = dict(zip(candidates["iteration_id"], candidates["noise_model"]))
+        catalog = ChampionSelectionService.select_candidates(candidates)
+        self.champions = {
+            (
+                c["llm_name"],
+                c["problem_id"],
+                c["dim"],
+                float(c["noise_std"] or 0),
+                c["mode"],
+                c["prompt_strategy"],
+            ): c
+            for conditions in catalog.values()
+            for c in conditions.values()
+        }
+        self._loaded: dict[tuple, VerifiedSeries] = {}
+
+    def load(
+        self,
+        model: str,
+        problem_id: int,
+        dimension: int,
+        noise_std: float,
+        mode: str = "explicit",
+        strategy: str = "baseline",
+    ) -> VerifiedSeries:
+        key = (model, problem_id, dimension, noise_std, mode, strategy)
+        if key in self._loaded:
+            return self._loaded[key]
+        try:
+            series = self._load(*key)
+        except (ValueError, KeyError, TypeError, IndexError, OSError) as error:
+            raise ValueError(f"{key}: {error}") from error
+        self._loaded[key] = series
+        return series
+
+    def _load(
+        self,
+        model: str,
+        problem_id: int,
+        dimension: int,
+        noise_std: float,
+        mode: str,
+        strategy: str,
+    ) -> VerifiedSeries:
+        parent = self.trace_root / f"{dimension}D" / f"std_{noise_std}" / f"f{problem_id}"
+        baseline = model in BASELINES
+        champion = None
+        code_hash = None
+        noise_model = "none" if noise_std == 0 else "heteroscedastic"
+        if not baseline:
+            champion = self.champions.get((model, problem_id, dimension, noise_std, mode, strategy))
+            if champion is None:
+                raise ValueError("No selected champion")
+            code = self.root / champion["code_path"]
+            code_hash = hashlib.sha256(
+                code.read_text(encoding="utf-8").strip().encode()
+            ).hexdigest()
+            recorded = self.noise_models[champion["iteration_id"]]
+            if noise_std > 0 and recorded != noise_model:
+                raise ValueError(
+                    f"Synthesis noise model was {recorded!r}, expected {noise_model!r}"
+                )
+
+        paths = (
+            [parent / model / "provenance.json"]
+            if baseline
+            else sorted(parent.glob("*/provenance.json"))
+        )
+        selected = []
+        for path in paths:
+            if not path.is_file():
+                continue
+            record = json.loads(path.read_text(encoding="utf-8"))
+            if baseline:
+                identity = record.get("baseline") == model
+            else:
+                identity = (
+                    record.get("model") == model
+                    and record.get("mode") in (None, mode)
+                    and record.get("strategy") == strategy
+                    and record.get("evaluation_kind") == "native"
+                    and record.get("experiment_id") == champion["experiment_id"]
+                    and record.get("iteration_id") == champion["iteration_id"]
+                    and record.get("source_problem_id") == problem_id
+                    and record.get("source_noise_std") == noise_std
+                )
+            if not identity:
+                continue
+            if (record["problem_id"], record["dim"], record["noise_std"]) != (
+                problem_id,
+                dimension,
+                noise_std,
+            ):
+                raise ValueError(f"Provenance conditions disagree with {path}")
+            if record.get("noise_model", noise_model) != noise_model:
+                raise ValueError(f"Unexpected benchmark noise model in {path}")
+            status = inspect_condition(
+                code_available=True,
+                directory_exists=True,
+                provenance=record,
+                expected_code_hash=code_hash,
+                expected_trials=len(SCHEDULE),
+                expected_budget=BUDGET,
+                trial_schedule=SCHEDULE,
+            )
+            if status.status != "COMPLETED":
+                raise ValueError(f"Ineligible benchmark in {path}: {status.reason}")
+            selected.append((path, record))
+        if len(selected) != 1:
+            raise ValueError(
+                f"Expected one eligible provenance file for current selection; found {len(selected)}"
+            )
+        path, record = selected[0]
+        indices = matching_trial_indices(record, SCHEDULE)
+        identities = list(zip(record["instance_ids"], record["trial_seeds"]))
+        if any(
+            identities[: executed_trial_count(record)].count(identities[i]) != 1 for i in indices
+        ):
+            raise ValueError(f"Duplicate selected trial identity in {path}")
+        runs, source_files = _aligned_runs(path.parent, record, set(indices), problem_id, dimension)
+        timeout_values = [
+            trial.get("execution_timeout_seconds") for trial in record.get("trial_records", [])
+        ]
+        timeouts = {timeout_values[i] for i in indices if i < len(timeout_values)}
+        if len(timeout_values) <= max(indices) or not timeouts:
+            timeouts.add(None)
+        top_timeout = record.get("trial_timeout_seconds")
+        if top_timeout is not None:
+            timeouts.discard(None)
+            timeouts.add(top_timeout)
+        execution_contract = record.get("candidate_execution_contract")
+        if not baseline and not execution_contract:
+            raise ValueError(f"Missing candidate execution contract in {path}")
+        metadata = {
+            "model": model,
+            "problem_id": problem_id,
+            "dimension": dimension,
+            "noise_std": noise_std,
+            "noise_model": noise_model,
+            "noise_model_evidence": "recorded"
+            if "noise_model" in record
+            else "inferred from native runner",
+            "mode": mode if not baseline else "reference",
+            "mode_evidence": (
+                "reference solver"
+                if baseline
+                else "benchmark provenance"
+                if record.get("mode") is not None
+                else "current synthesis record matched by experiment ID, iteration ID and code hash"
+            ),
+            "strategy": strategy if not baseline else "reference",
+            "champion_experiment_id": champion["experiment_id"] if champion else None,
+            "champion_iteration_id": champion["iteration_id"] if champion else None,
+            "code_hash": code_hash,
+            "code_path": champion["code_path"] if champion else None,
+            "trial_count": len(runs),
+            "failed_trials": sum(not len(run.evaluations) for run in runs),
+            "terminal_failure_count": sum(
+                not np.isfinite(record["clean_errors"][i]) for i in indices
+            ),
+            "budget": record["budget"],
+            "trial_schedule": SCHEDULE,
+            "timeout_seconds": sorted(v for v in timeouts if v is not None)[0]
+            if len(timeouts) == 1 and None not in timeouts
+            else None,
+            "recorded_timeouts": sorted(v for v in timeouts if v is not None),
+            "has_unknown_timeout": None in timeouts,
+            "execution_contract": execution_contract,
+            "error_definition": record["error_definition"],
+            "provenance_path": str(path.relative_to(self.root)),
+            "trace_paths": [str(source.relative_to(self.root)) for source in source_files],
+        }
+        return VerifiedSeries(runs, metadata)
+
+
+def _aligned_runs(
+    folder: Path, record: dict, indices: set[int], problem_id: int, dimension: int
+) -> tuple[list[RunTrace], list[Path]]:
+    """Align IOH runs to terminal provenance using trace indices or ordered instances."""
+    found: dict[int, RunTrace] = {}
+    sources: list[Path] = []
+    explicit = {}
+    for i, trial in enumerate(record.get("trial_records", [])):
+        trace_index = trial.get("trace_run_index")
+        if trace_index is not None:
+            if trace_index in explicit:
+                raise ValueError(f"Duplicate trace run index in {folder}")
+            explicit[trace_index] = i
+    by_instance: dict[int, deque[int]] = defaultdict(deque)
+    explicit_records = set(explicit.values())
+    for i, (instance, used) in enumerate(zip(record["instance_ids"], record["evaluations_used"])):
+        if used > 0 and i not in explicit_records and i < executed_trial_count(record):
+            by_instance[instance].append(i)
+    for metadata_path in sorted(folder.glob("IOHprofiler*.json")):
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if metadata["function_id"] != problem_id:
+            continue
+        for scenario in metadata["scenarios"]:
+            if scenario["dimension"] != dimension:
+                continue
+            dat_path = (folder / scenario["path"]).resolve()
+            if not dat_path.is_relative_to(folder.resolve()):
+                raise ValueError(f"Unsafe trace path: {dat_path}")
+            parsed = IOHTraceReader.parse_dat_file(dat_path)
+            logged = [row for row in scenario["runs"] if row["evals"] > 0]
+            if len(parsed) != len(logged):
+                raise ValueError(f"Trace and IOH run metadata disagree in {dat_path}")
+            sources.extend((metadata_path, dat_path))
+            for j, (info, run) in enumerate(zip(logged, parsed)):
+                instance = info["instance"]
+                i = explicit.get(j)
+                if i is None:
+                    candidates = by_instance[instance]
+                    if not candidates:
+                        continue
+                    i = candidates.popleft()
+                if i not in indices:
+                    continue
+                if i in found or instance != record["instance_ids"][i]:
+                    raise ValueError(f"Duplicate or misaligned trial trace in {dat_path}")
+                if not np.all(np.isfinite(run.evaluations)) or not np.all(
+                    np.isfinite(run.raw_objectives)
+                ):
+                    raise ValueError(f"Nonfinite trace observation in {dat_path}")
+                found[i] = run
+    for i in indices - found.keys():
+        if record["evaluations_used"][i] == 0 and record["clean_errors"][i] == float("inf"):
+            found[i] = RunTrace(
+                evaluations=np.array([], dtype=float), raw_objectives=np.array([], dtype=float)
+            )
+    if indices != found.keys():
+        missing = [
+            (record["instance_ids"][i], record["trial_seeds"][i])
+            for i in sorted(indices - found.keys())
+        ]
+        raise ValueError(f"Missing traces for scheduled trials {missing}")
+    ordered = sorted(indices, key=lambda i: record["instance_ids"][i])
+    return [found[i] for i in ordered], sources

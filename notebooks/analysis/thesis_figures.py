@@ -1,0 +1,200 @@
+"""Validate saved benchmark traces and export the thesis figure set."""
+
+import csv
+import json
+import struct
+import zlib
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+import plotly.io as pio
+from notebooks.analysis.thesis_figure_data import PublicationData
+from notebooks.analysis.thesis_figure_groups import FigureSpec, figure_groups
+from notebooks.analysis.thesis_figure_render import (
+    CONVERGENCE_RULE,
+    TARGET_RULE,
+    PublicationPanel,
+    build_aggregate_ecdf,
+    build_profiles,
+)
+
+BUDGET = 100_000
+
+
+def _prepare(data: PublicationData, spec: FigureSpec) -> tuple[list[PublicationPanel], list[dict]]:
+    panels = []
+    evidence = []
+    for problem in spec.problem_ids:
+        settings = defaultdict(dict)
+        for item in spec.series:
+            result = data.load(
+                item.model or item.strategy,
+                problem,
+                item.dimension,
+                item.noise_std,
+                item.mode or "explicit",
+                item.strategy,
+            )
+            settings[item.dimension, item.noise_std][item.label] = result.runs
+            evidence.append(
+                {
+                    **result.metadata,
+                    "label": item.label,
+                    "model": item.model or item.strategy,
+                    "problem_id": problem,
+                    "dimension": item.dimension,
+                    "noise_std": item.noise_std,
+                    "mode": item.mode,
+                    "strategy": item.strategy,
+                    "trial_count": len(result.runs),
+                    "classical": item.model is None,
+                }
+            )
+        for (dimension, noise), curves in settings.items():
+            name = ""
+            if len(settings) > 1:
+                name = f"{dimension}D · σ={noise:g}"
+            panels.append(PublicationPanel(problem, name, curves, noise_std=noise))
+
+    if spec.strict_timeout:
+        for classical in (False, True):
+            records = [item for item in evidence if item["classical"] == classical]
+            contracts = {item.get("execution_contract") for item in records}
+            timeouts = {item.get("timeout_seconds") for item in records}
+            if (
+                len(contracts - {None, "", "unknown"}) > 1
+                or len(timeouts - {None, "", "unknown"}) > 1
+            ):
+                raise ValueError("Selected traces have conflicting recorded execution constraints.")
+            if not classical and (
+                len(contracts) != 1
+                or len(timeouts) != 1
+                or contracts & {None, "", "unknown"}
+                or timeouts & {None, "", "unknown"}
+            ):
+                raise ValueError(
+                    "A generated champion lacks matching recorded execution constraints."
+                )
+    return panels, evidence
+
+
+def _write_png(figure, path: Path) -> Path:
+    """Render a high-resolution PNG with 300 DPI metadata."""
+    raster = figure.to_image(format="png", scale=4)
+    pixels_per_metre = round(300 / 0.0254)
+    chunk_data = b"pHYs" + struct.pack(">IIB", pixels_per_metre, pixels_per_metre, 1)
+    density = struct.pack(">I", 9) + chunk_data + struct.pack(">I", zlib.crc32(chunk_data))
+    # Kaleido emits an IHDR first. Replace any existing density chunk.
+    if not raster.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("Kaleido did not return a PNG.")
+    chunks = [raster[:8]]
+    offset = 8
+    while offset < len(raster):
+        length = struct.unpack_from(">I", raster, offset)[0]
+        end = offset + length + 12
+        kind = raster[offset + 4 : offset + 8]
+        if kind != b"pHYs":
+            chunks.append(raster[offset:end])
+        if kind == b"IHDR":
+            chunks.append(density)
+        offset = end
+
+    png_path = path.with_suffix(".png")
+    png_path.write_bytes(b"".join(chunks))
+    return png_path
+
+
+def export_thesis_figures(root: Path) -> Path:
+    pio.defaults.mathjax = None
+    data = PublicationData(root)
+    output = root / "results" / "thesis_figures"
+    output.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for spec in figure_groups():
+        folder = output / spec.folder
+        folder.mkdir(parents=True, exist_ok=True)
+        base = {
+            "group": spec.folder,
+            "figure": spec.slug,
+            "purpose": spec.purpose,
+            "limitation": spec.limitation,
+            "functions": ";".join(map(str, spec.problem_ids)),
+            "budget": BUDGET,
+            "trial_schedule": "Instances 2–21 paired with seeds 44–63",
+            "comparison_policy": "matched generated execution constraints"
+            if spec.strict_timeout
+            else "descriptive",
+            "sources": "",
+            "targets": "",
+            "target_rule": "",
+        }
+        try:
+            panels, evidence = _prepare(data, spec)
+            base["sources"] = json.dumps(evidence, default=str, sort_keys=True)
+            if spec.kinds == ("aggregate_ecdf",):
+                aggregate, targets = build_aggregate_ecdf(panels, budget=BUDGET)
+                figures = {"aggregate_ecdf": aggregate}
+            else:
+                convergence, ecdf, targets = build_profiles(panels, budget=BUDGET)
+                figures = {"convergence": convergence, "ecdf": ecdf}
+        except ValueError as error:
+            for kind in spec.kinds:
+                rows.append(
+                    base | {"kind": kind, "status": "skipped", "reason": str(error), "path": ""}
+                )
+            continue
+        for kind in spec.kinds:
+            details = base | {
+                "kind": kind,
+                "targets": json.dumps(targets) if kind != "convergence" else "",
+                "target_rule": (
+                    TARGET_RULE + " Aggregate ECDFs weight functions equally."
+                    if kind != "convergence"
+                    else ""
+                ),
+            }
+            try:
+                path = _write_png(figures[kind], folder / f"{spec.slug}_{kind}")
+            except (OSError, ValueError, RuntimeError) as error:
+                rows.append(details | {"status": "export failed", "reason": str(error), "path": ""})
+                continue
+            rows.append(
+                details | {"status": "exported", "reason": "", "path": str(path.relative_to(root))}
+            )
+
+    fields = list(dict.fromkeys(field for row in rows for field in row))
+    with (output / "figure_manifest.csv").open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+    report = [
+        "# Thesis figure report",
+        "",
+        f"Exported at {datetime.now(timezone.utc).isoformat()}",
+        "",
+        f"Files exported: {sum(row['status'] == 'exported' for row in rows)}",
+        "",
+        "Generated optimizer comparisons require matching recorded execution constraints unless marked "
+        "descriptive. Classical timeout or execution metadata may be unavailable and is identified "
+        "in the manifest. Each optimizer uses the recorded instance and seed pairs.",
+        "",
+        CONVERGENCE_RULE,
+        "",
+        "## Skipped or failed exports",
+        "",
+        *(
+            f"- {row['group']}/{row['figure']} ({row['kind']}): {row['reason']}"
+            for row in rows
+            if row["status"] != "exported"
+        ),
+    ]
+    (output / "figure_report.md").write_text("\n".join(report) + "\n", encoding="utf-8")
+    (output / "README.md").write_text(
+        "# Thesis figures\n\n"
+        "The numbered directories contain the main figures, as 300 DPI PNGs. "
+        "The appendix contains per-function profiles. Use figure_manifest.csv for the source evidence "
+        "and target arrays, and figure_report.md for omitted figures.\n",
+        encoding="utf-8",
+    )
+    return output
