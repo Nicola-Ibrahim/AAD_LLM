@@ -1,6 +1,7 @@
-"""Plot distinct model conditions already assessed by the read-only audit."""
+"""Plot distinct model conditions from the audit and saved benchmark records."""
 
 from collections.abc import Sequence
+from itertools import chain
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -9,6 +10,7 @@ from notebooks.analysis.plotting.style import FONT_FAMILY
 from shared.domain.bbob import BBOBFunction
 
 _CONDITION = ["model", "dim", "noise_std", "problem_id", "mode", "strategy"]
+_RETIRED_DIMENSIONS = {3, 5}
 _STATES = (
     ("Outside audit plan", "#F4F4F5"),
     ("Outside plan · recorded trials", "#9E77C4"),
@@ -19,6 +21,9 @@ _STATES = (
     ("Planned · partly benchmarked", "#72ACC6"),
     ("Planned · fully benchmarked", "#235C79"),
 )
+_FULLY_BENCHMARKED = len(_STATES) - 1
+_COVERED_COLOR = _STATES[_FULLY_BENCHMARKED][1]
+_UNCOVERED_COLOR = "#D6D9DE"
 
 
 def _select(frame: pd.DataFrame, mode: str, strategy: str) -> pd.DataFrame:
@@ -34,7 +39,7 @@ def _status(group: pd.DataFrame, observed: int) -> int:
         return 1 if observed else 0
     completed = group["status"].eq("COMPLETED")
     if completed.all():
-        return 7
+        return _FULLY_BENCHMARKED
     if completed.any():
         return 6
     statuses = group["status"]
@@ -88,10 +93,13 @@ def model_coverage_map(
     synthesis: pd.DataFrame,
     models: Sequence[str],
     observed_benchmarks: pd.DataFrame,
+    *,
+    view_3d: bool = False,
 ) -> go.Figure:
-    """Show the same dimension, noise and function coordinates for every model."""
+    """Show a fixed function-by-dimension grid for each noise level."""
     planned = benchmarks.loc[
-        benchmarks["model"].isin(models), [*_CONDITION, "status", "runs_found"]
+        benchmarks["model"].isin(models) & ~benchmarks["dim"].isin(_RETIRED_DIMENSIONS),
+        [*_CONDITION, "status", "runs_found"],
     ].merge(
         synthesis[[*_CONDITION, "has_champion", "reason"]],
         on=_CONDITION,
@@ -102,15 +110,45 @@ def model_coverage_map(
         "No synthesis experiment is recorded for this condition."
     )
     observed = observed_benchmarks.loc[
-        observed_benchmarks["model"].isin(models) & observed_benchmarks["recorded_trials"].gt(0),
-        _CONDITION,
-    ].drop_duplicates()
-    observed = observed.merge(planned[_CONDITION], on=_CONDITION, how="left", indicator=True)
-    observed = observed.loc[observed["_merge"].eq("left_only"), _CONDITION]
+        ~observed_benchmarks["dim"].isin(_RETIRED_DIMENSIONS)
+        & observed_benchmarks["recorded_trials"].gt(0),
+        [*_CONDITION, "recorded_trials"],
+    ]
+    if not view_3d:
+        observed = observed.loc[observed["model"].isin(models), _CONDITION].drop_duplicates()
+        observed = observed.merge(planned[_CONDITION], on=_CONDITION, how="left", indicator=True)
+        observed = observed.loc[observed["_merge"].eq("left_only"), _CONDITION]
     space = pd.concat([planned[_CONDITION], observed], ignore_index=True)
-    rows = sorted(set(zip(space["dim"], space["noise_std"], strict=True)))
+    if space.empty:
+        return go.Figure()
+
+    dimensions = sorted(space["dim"].unique())
+    noise_levels = sorted(space["noise_std"].unique())
+    rows = [(dim, noise) for noise in noise_levels for dim in dimensions]
     functions = tuple(range(1, 25))
-    row_labels = [f"{dim}D · std {std:g}" for dim, std in rows]
+    row_labels = [f"{dim:g}D" for dim, _ in rows]
+    hover_labels = [[f"{dim:g}D · std {float(noise)}"] * len(functions) for dim, noise in rows]
+
+    if view_3d:
+        coverage = _recorded_coverage(planned, observed)
+        scene_models = tuple(dict.fromkeys((*models, *sorted(observed["model"].unique()))))
+        return _coverage_scene(
+            dimensions, noise_levels, functions, coverage, scene_models, rows, hover_labels
+        )
+
+    # Each layer occupies a separate block of rows in the same heatmap.
+    # Changing the visible axis range leaves the model filter selection intact.
+    layers = []
+    for index, noise in enumerate(noise_levels):
+        start = index * len(dimensions)
+        stop = start + len(dimensions)
+        layers.append(
+            dict(
+                label=f"std {float(noise)}",
+                method="relayout",
+                args=[{"yaxis.range": [stop - 0.5, start - 0.5]}],
+            )
+        )
 
     buttons = []
     initial = None
@@ -154,9 +192,10 @@ def model_coverage_map(
     figure = go.Figure(
         go.Heatmap(
             x=[f"f{problem}" for problem in functions],
-            y=row_labels,
+            y=list(range(len(rows))),
             z=z,
             customdata=custom,
+            text=hover_labels,
             zmin=-0.5,
             zmax=len(_STATES) - 0.5,
             colorscale=colorscale,
@@ -170,7 +209,7 @@ def model_coverage_map(
             xgap=1,
             ygap=1,
             hovertemplate=(
-                "%{customdata[0]}<br>%{y}<br>%{customdata[1]}"
+                "%{customdata[0]}<br>%{text}<br>%{customdata[1]}"
                 "<br>Planned conditions: %{customdata[2]}"
                 "<br>Completed benchmarks: %{customdata[3]}"
                 "<br>Planned conditions with champions: %{customdata[4]}"
@@ -179,49 +218,173 @@ def model_coverage_map(
             ),
         )
     )
+    top_margin, bottom_margin = 140, 65
+    height = max(425, 42 * len(dimensions) + top_margin + bottom_margin)
+    plot_height = height - top_margin - bottom_margin
     figure.update_layout(
         title_text=title,
         template="plotly_white",
         font_family=FONT_FAMILY,
-        height=max(500, 30 * len(rows) + 155),
-        margin=dict(l=125, r=260, t=120, b=65),
-        updatemenus=[dict(buttons=buttons, x=0, y=1.02, xanchor="left", yanchor="bottom")],
+        height=height,
+        margin=dict(l=85, r=260, t=top_margin, b=bottom_margin),
+        updatemenus=[
+            dict(buttons=buttons, x=0, y=1 + 46 / plot_height, xanchor="left", yanchor="bottom"),
+            dict(
+                type="buttons",
+                direction="right",
+                buttons=layers,
+                x=0,
+                y=1 + 6 / plot_height,
+                xanchor="left",
+                yanchor="bottom",
+            ),
+        ],
     )
     figure.update_xaxes(title_text="BBOB function", tickmode="array", tickvals=figure.data[0].x)
-    figure.update_yaxes(autorange="reversed", title_text="Dimension and noise")
+    figure.update_yaxes(
+        title_text="Problem dimension",
+        range=[len(dimensions) - 0.5, -0.5],
+        fixedrange=True,
+        tickmode="array",
+        tickvals=figure.data[0].y,
+        ticktext=row_labels,
+    )
     return figure
 
 
-def model_plan_overview(counts: pd.DataFrame, models: Sequence[str]) -> go.Figure:
-    """Compare completed native benchmarks against each model's configured plan."""
-    frame = counts.set_index("model").reindex(models)
-    planned = frame["planned_cells"]
-    completed = frame["benchmark_completed_cells"]
-    coverage = completed.div(planned.where(planned.gt(0))).mul(100).fillna(0)
-    figure = go.Figure(
-        go.Bar(
-            x=coverage,
-            y=frame.index,
-            orientation="h",
-            text=[
-                f"{done:,} / {total:,}" if total else "No plan"
-                for done, total in zip(
-                    completed.fillna(0).astype(int), planned.fillna(0).astype(int), strict=True
-                )
-            ],
-            textposition="outside",
-            cliponaxis=False,
-            marker_color="#235C79",
-            hovertemplate="%{y}<br>%{text} planned conditions completed (%{x:.1f}%)<extra></extra>",
-        )
+def _recorded_coverage(planned: pd.DataFrame, observed: pd.DataFrame) -> pd.DataFrame:
+    """Combine the evidence and count each model, mode and strategy once per cell."""
+    completed = planned.loc[planned["status"].eq("COMPLETED"), _CONDITION]
+    evidence = pd.concat(
+        [
+            completed.assign(recorded_trials=0, audit_complete=True),
+            observed.assign(audit_complete=False),
+        ],
+        ignore_index=True,
     )
+    # Duplicate records may represent the same trials, so do not add their counts.
+    return evidence.groupby(_CONDITION, as_index=False, dropna=False).agg(
+        recorded_trials=("recorded_trials", "max"),
+        audit_complete=("audit_complete", "any"),
+    )
+
+
+def _scene_markers(
+    coverage: pd.DataFrame,
+    rows: Sequence[tuple[int, float]],
+    functions: Sequence[int],
+) -> tuple[list[str], list[str]]:
+    by_coordinate: dict[tuple[int, float, int], list[str]] = {}
+    for (dimension, noise, problem, model), entries in coverage.groupby(
+        ["dim", "noise_std", "problem_id", "model"]
+    ):
+        recorded = entries["recorded_trials"].gt(0)
+        completed = entries["audit_complete"]
+        by_coordinate.setdefault((dimension, noise, problem), []).append(
+            f"{model}: {len(entries)} mode/strategy combinations"
+            f"<br>&nbsp; {int(recorded.sum())} with recorded trials · "
+            f"{int(completed.sum())} audit-confirmed complete"
+        )
+    colors, labels = [], []
+    for dimension, noise in rows:
+        for problem in functions:
+            details = by_coordinate.get((dimension, noise, problem))
+            colors.append(_COVERED_COLOR if details else _UNCOVERED_COLOR)
+            labels.append("<br>".join(details) if details else "No benchmark evidence")
+    return colors, labels
+
+
+def _coverage_scene(
+    dimensions: Sequence[int],
+    noise_levels: Sequence[float],
+    functions: Sequence[int],
+    coverage: pd.DataFrame,
+    models: Sequence[str],
+    rows: Sequence[tuple[int, float]],
+    hover_labels: Sequence[Sequence[str]],
+) -> go.Figure:
+    """Place experiment cells on rotatable, evenly spaced noise layers."""
+    x = list(functions) * (len(dimensions) * len(noise_levels))
+    y = [index for _ in noise_levels for index in range(len(dimensions)) for _ in functions]
+    z = [
+        layer for layer in range(len(noise_levels)) for _ in range(len(dimensions) * len(functions))
+    ]
+    figure = go.Figure()
+    for layer in range(len(noise_levels)):
+        figure.add_scatter3d(
+            x=[0.5, 24.5, 24.5, 0.5, 0.5],
+            y=[-0.5, -0.5, len(dimensions) - 0.5, len(dimensions) - 0.5, -0.5],
+            z=[layer] * 5,
+            mode="lines",
+            line=dict(color="#BAC6D3", width=2),
+            hoverinfo="skip",
+            showlegend=False,
+        )
+    marker_trace = len(figure.data)
+    colors, labels = _scene_markers(coverage, rows, functions)
+    figure.add_scatter3d(
+        x=x,
+        y=y,
+        z=z,
+        mode="markers",
+        marker=dict(
+            symbol="square",
+            size=5,
+            color=colors,
+            showscale=False,
+        ),
+        customdata=labels,
+        text=[
+            f"{BBOBFunction.get_name(problem)}<br>{label}"
+            for problem, label in zip(x, chain.from_iterable(hover_labels), strict=True)
+        ],
+        hovertemplate="%{text}<br>%{customdata}<extra></extra>",
+        showlegend=False,
+    )
+    buttons = [
+        dict(
+            label="All models",
+            method="restyle",
+            args=[{"marker.color": [colors], "customdata": [labels]}, [marker_trace]],
+        )
+    ]
+    for model in dict.fromkeys(models):
+        colors, labels = _scene_markers(coverage.loc[coverage["model"].eq(model)], rows, functions)
+        buttons.append(
+            dict(
+                label=model,
+                method="restyle",
+                args=[{"marker.color": [colors], "customdata": [labels]}, [marker_trace]],
+            )
+        )
     figure.update_layout(
-        title_text="Completed native benchmarks within each model’s audit plan",
+        title_text="3D model experiment space",
         template="plotly_white",
         font_family=FONT_FAMILY,
-        height=180 + 30 * len(models),
-        margin=dict(r=110),
+        height=620,
+        showlegend=False,
+        margin=dict(l=15, r=15, t=110, b=15),
+        updatemenus=[dict(buttons=buttons, x=0, y=1.07, xanchor="left", yanchor="bottom")],
+        scene=dict(
+            xaxis=dict(
+                title="BBOB function",
+                tickvals=list(functions),
+                ticktext=[f"f{problem}" for problem in functions],
+            ),
+            yaxis=dict(
+                title="Problem dimension",
+                tickvals=list(range(len(dimensions))),
+                ticktext=[f"{dim:g}D" for dim in dimensions],
+            ),
+            zaxis=dict(
+                title="Noise std",
+                tickvals=list(range(len(noise_levels))),
+                ticktext=[f"{float(noise)}" for noise in noise_levels],
+                range=[-0.5, len(noise_levels) - 0.5],
+            ),
+            aspectmode="manual",
+            aspectratio=dict(x=2.4, y=0.9, z=1.15),
+            camera=dict(eye=dict(x=0.1, y=-2.1, z=0.85)),
+        ),
     )
-    figure.update_xaxes(title_text="Share of planned conditions", range=[0, 100], ticksuffix="%")
-    figure.update_yaxes(autorange="reversed", automargin=True)
     return figure
