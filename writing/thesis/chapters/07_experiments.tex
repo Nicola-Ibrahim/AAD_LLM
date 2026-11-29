@@ -1,408 +1,627 @@
+
 \chapter{Experiments}
 \label{chap:experiments}
 
-This chapter describes how the LLaMEA-based framework was used to generate
-optimization algorithms and how the selected algorithms were tested. The
-experiments have two stages. During synthesis, the selected language models
-produce candidate programs for selected BBOB problems, and the framework
-retains an optimizer according to the clean-gap selection rule described in
-Chapter~\ref{chap:methodology}. During benchmarking, the retained programs are
-executed on different problem instances alongside CMA-ES, Differential
-Evolution (DE), and particle swarm optimization (PSO). No further program
-generation takes place during benchmarking.
+The experiments investigate whether LLaMEA can generate continuous
+optimization algorithms that perform effectively under stochastic fitness
+evaluation. The framework described in Chapter~\ref{chap:methodology} is
+used in two stages. First, language models generate candidate optimizers
+for specified benchmark and prompt conditions. The selected algorithms
+are then evaluated on problem instances not used during synthesis, alongside
+CMA-ES, Differential Evolution (DE), and particle swarm optimization (PSO).
+No further program generation or modification takes place during benchmarking.
 
-The configuration of each stage is reported before the results. Performance
-is presented through clean best-so-far convergence curves and target-attainment
-empirical cumulative distribution functions (ECDFs). The measures are defined
-in Chapter~\ref{chap:methodology}; this chapter documents how their data
-were collected and what can be concluded from them.
+The study combines a common five-function experiment with an extended
+investigation covering the complete BBOB suite and a smaller experiment
+with GPT-6 Luna. The experimental configurations and execution settings
+are described before the results, which are assessed using convergence
+curves and target-attainment empirical cumulative distribution functions
+(ECDFs).
 
-%==============================================================================
+%=============================================================================
 \section{Experimental Configuration}
-\label{sec:experimental_scope}
-\label{sec:experimental_design} % Compatibility with earlier chapter references.
-%==============================================================================
+\label{sec:experimental_design}
+%=============================================================================
 
-Five BBOB functions were chosen to expose the generated optimizers to
-contrasting landscapes \cite{BBOB2009,Hansen2021COCO}. Sphere provides a
-separable unimodal problem, Rosenbrock a curved valley, and Discus a strongly
-ill-conditioned landscape. Rastrigin and Gallagher 101 peaks introduce
-different forms of multimodality. Table~\ref{tab:experiment_functions}
-identifies the functions used. This selection covers several search
-challenges but is not intended to represent the full BBOB suite.
+Five functions from the noiseless BBOB suite are selected to represent
+different landscape characteristics, including separability, conditioning,
+and multimodality \cite{BBOB2009,Hansen2021COCO}.
+Table~\ref{tab:experiment_functions} lists the selected functions and
+their main characteristics.
 
 \begin{table}[htbp]
     \centering
-    \caption{BBOB functions selected for synthesis and benchmarking.}
+    \caption{Selected BBOB benchmark functions.}
     \label{tab:experiment_functions}
-    \begin{tabular}{lll}
+    \begin{tabularx}{\textwidth}{
+        l l >{\raggedright\arraybackslash}X
+    }
         \hline
         Function & Name & Main characteristic \\
         \hline
-        $f_1$    & Sphere              & Separable, unimodal \\
-        $f_8$    & Rosenbrock original & Non-separable curved valley \\
-        $f_{11}$ & Discus              & Strong ill-conditioning \\
-        $f_{15}$ & Rastrigin           & Multimodal, regular global structure \\
+        $f_1$  & Sphere              & Separable, unimodal \\
+        $f_8$  & Rosenbrock original & Non-separable curved valley \\
+        $f_{11}$ & Discus            & Strong ill-conditioning \\
+        $f_{15}$ & Rastrigin         & Multimodal, adequate global structure \\
         $f_{21}$ & Gallagher 101 peaks & Multimodal, weak global structure \\
         \hline
-    \end{tabular}
-\end{table}
-
-The recorded experimental design covers four dimensions,
-\begin{equation}
-    D \in \{2,3,5,10\}.
-    \label{eq:experiment_dimensions}
-\end{equation}
-For each function--dimension pair, synthesis uses a fixed problem instance.
-Independent benchmarking uses different instances of that same function and
-dimension. This arrangement tests whether a selected algorithm performs on
-instances other than the one used for its selection. It does not test transfer
-to a different function family or dimension.
-
-The current study retains three settings, identified in the run
-configuration as
-\begin{equation}
-    \texttt{std}\in\{2,10,50\}.
-    \label{eq:experiment_noise_levels}
-\end{equation}
-The noise mechanism is defined in Section~\ref{sec:problem_evaluation_setup}.
-The stored \texttt{std} values are reported here without assuming that they
-are numerically identical to the coefficient $\sigma$ in that formulation.
-\emph{[Insert the verified conversion, if any, between the run setting
-\texttt{std} and the standard deviation used by the objective wrapper.]}
-
-% CHECK CURRENT MANIFEST: confirm five functions, four dimensions, and all
-% three std settings in the completed runs. Confirm whether std is passed
-% directly to sigma or transformed by the objective wrapper.
-
-The implementation uses Python and the IOH interface to BBOB
-\cite{deNobel2024,Hansen2021COCO}. Candidate source code, execution outcomes,
-clean synthesis gaps, and associated configurations are kept in the synthesis
-records. Reproducing the experiments requires the code revision and runtime
-environment as well as the numerical settings reported below.
-Table~\ref{tab:experiment_software_environment} reserves the identifiers
-that could not be established from the previous chapter.
-
-\begin{table}[htbp]
-    \centering
-    \caption{Software and execution-environment details for reproducibility.}
-    \label{tab:experiment_software_environment}
-    \small
-    \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.33\textwidth} >{\raggedright\arraybackslash}X}
-        \hline
-        Component & Configuration \\
-        \hline
-        Synthesis and evaluation code & Python; \emph{[repository revision or release]} \\
-        BBOB implementation & IOH / IOHexperimenter; \emph{[installed version]} \\
-        LLM serving & Local Python server; \emph{[server software and version]} \\
-        System & \emph{[Python version, operating system, hardware]} \\
-        Archived settings & \emph{[configuration files and run manifest]} \\
-        \hline
     \end{tabularx}
 \end{table}
 
-%==============================================================================
-\section{Algorithm Synthesis Experiments}
-\label{sec:synthesis_experiments}
-%==============================================================================
+An extended investigation with Qwen3-Coder-Next considers all 24 BBOB
+functions, covering the five function families: separable functions
+($f_1$--$f_5$), functions with low or moderate conditioning
+($f_6$--$f_9$), highly ill-conditioned functions ($f_{10}$--$f_{14}$),
+multimodal functions with adequate global structure ($f_{15}$--$f_{19}$),
+and multimodal functions with weak global structure ($f_{20}$--$f_{24}$).
 
-The synthesis runs use several model families. The previously documented
-configurations include Qwen2.5-Coder at 14B and 32B parameters and
-DeepSeek-Coder-V2-Lite. The current model set includes Qwen3-Coder and
-GPT-6 Luna. Table~\ref{tab:llm_configurations} separates the recorded
-quantization formats from details that still need to be confirmed for the
-newer models. LLaMEA requests candidate Python programs through the
-configured inference interface; hosting and decoding settings may differ
-between models. All generated programs are subject to the same optimizer
-interface and validation rules.
+The experiments consider three problem dimensions,
+$D \in \{2,10,50\}$, and four noise coefficients,
+$\sigma \in \{0,0.05,0.1,0.2\}$.
+The case $\sigma=0$ corresponds to deterministic evaluation, while
+positive values of $\sigma$ control the noise intensity according
+to the heteroscedastic Gaussian formulation defined in
+Section~\ref{sec:problem_evaluation_setup}.
+
+The experimental framework is implemented in Python, using IOH
+to access the BBOB functions \cite{deNobel2024,Hansen2021COCO}.
+Four language models are used for algorithm synthesis.
+The Qwen2.5-Coder models are executed locally using
+\texttt{llama-cpp-python} with quantized GGUF models, while
+Qwen3-Coder-Next and GPT-6 Luna are accessed through an inference API.
+The model configurations are listed in
+Table~\ref{tab:llm_configurations}.
 
 \begin{table}[htbp]
     \centering
-    \caption{Models included in the synthesis configuration. Formats and
-    serving details marked for verification are not inferred from the older runs.}
+    \caption{Language models used for algorithm synthesis.}
     \label{tab:llm_configurations}
-    \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.47\textwidth} >{\raggedright\arraybackslash}X}
+    \small
+    \begin{tabularx}{\textwidth}{
+        >{\raggedright\arraybackslash}X l l
+    }
         \hline
-        Model & Recorded format / information still required \\
+        Model & Inference & Quantization \\
         \hline
-        Qwen2.5-Coder-14B-Instruct      & Q4\_K\_M GGUF \\
-        Qwen2.5-Coder-32B-Instruct      & Q4\_K\_M GGUF \\
-        DeepSeek-Coder-V2-Lite-Instruct & Q4\_K\_M GGUF; \emph{[confirm retained in current comparison]} \\
-        Qwen3-Coder                    & \emph{[exact model variant, format and inference endpoint]} \\
-        GPT-6 Luna                     & \emph{[exact model identifier, provider and inference endpoint]} \\
+        Qwen2.5-Coder-14B-Instruct & Local & Q4\_K\_M \\
+        Qwen2.5-Coder-32B-Instruct & Local & Q4\_K\_M \\
+        Qwen3-Coder-Next           & API   & Not specified \\
+        GPT-6 Luna                & API   & Not specified \\
         \hline
     \end{tabularx}
 \end{table}
 
-The complete prompt templates are provided in
-Section~\ref{sec:prompt_design}. For the stochastic experiments, the recorded
-prompt comparison uses Implicit and Explicit--Noisy environment information,
-each paired with Baseline, Thinking, Vectorization, or Guided scaffolding. The
-Implicit prompt mentions possible variation in repeated evaluations without
-identifying its cause. The Explicit--Noisy prompt identifies stochastic
-observations directly. Both use the same shared \texttt{EXAMPLE} and
-\texttt{FORMAT} components. Later feedback can reveal stochasticity even in
-an Implicit run, so the modes differ in their initial task information rather
-than guaranteeing permanently different knowledge of the environment.
+All models follow the synthesis procedure and prompt design described
+in Section~\ref{sec:prompt_design}. The experiments combine two
+information modes, Implicit and Explicit, with four prompt scaffolds:
+Baseline, Thinking, Vectorization, and Guided. The Explicit mode
+uses the corresponding task description for deterministic or
+stochastic evaluation, whereas the Implicit mode uses the same
+task description in both environments. The numerical noise coefficient
+is not provided to the model. The distinction between the information
+modes concerns the initial task description, since subsequent feedback
+may reveal stochasticity in Implicit runs.
 
-Each synthesis condition specifies a model, BBOB function, dimension, noise
-setting, environment-information mode, and strategy scaffold. Not every model necessarily covers the complete grid, and more than one
-synthesis run may cover the same condition. The number of generated
-programs therefore differs from the number of distinct conditions. \emph{[Insert model-by-model coverage, the verified number of completed
-conditions, and the number of synthesis runs per condition.]}
+The three Qwen models share a common experimental configuration.
+The extended Qwen3-Coder-Next investigation and the supplementary
+GPT-6 Luna experiments consider more restricted combinations of
+functions, dimensions, noise coefficients, and prompt scaffolds.
+Table~\ref{tab:experiment_coverage} summarizes the experimental
+coverage.
 
-For reproducibility, the inference record must identify the exact model
-artifact or endpoint, context length, decoding parameters, output-token
-limit, and seed policy for each model. A GGUF file hash applies to a locally
-served quantized model but should not be assumed for an API-served model.
-These values must come from the configurations used for the runs rather
-than from assumed defaults.
-\emph{[Insert the per-model artifacts or endpoint identifiers, server or
-API version, decoding settings, and seed policy.]}
+\begin{table}[htbp]
+    \centering
+    \caption{Experimental configurations and coverage by model.}
+    \label{tab:experiment_coverage}
+    \small
+    \setlength{\tabcolsep}{4pt}
+    \begin{tabularx}{\textwidth}{
+        >{\raggedright\arraybackslash}p{0.25\textwidth}
+        >{\raggedright\arraybackslash}X
+        >{\raggedright\arraybackslash}p{0.19\textwidth}
+        r
+    }
+        \hline
+        Investigation & Configuration & Scaffolds & Conditions \\
+        \hline
 
-% CHECK RUN MANIFEST: confirm which of the five listed model families actually
-% belong in the retained std=2/10/50 grid; identify the Qwen3-Coder variant
-% and Luna endpoint; record each model's serving/decoding/seed details.
+        Three Qwen models &
+        Five selected functions; all dimensions and noise coefficients &
+        All four &
+        480 per model \\
 
-Within each synthesis run, the documented configuration uses BBOB instance~1. The function,
-instance, dimension, noise setting, and prompt configuration remain fixed
-within a synthesis run, allowing the current incumbent and each new candidate
-to be evaluated on the same nominal task. A run is configured for up to ten
-generations, with a per-candidate allowance of
-$B_{\mathrm{synth}}=10^6$ objective evaluations. This is the requested
-budget, not an unconditional execution guarantee: the synthesis path records
-objective-call counts but does not strictly reject every overrun.
+        Qwen3-Coder-Next (extended) &
+        All 24 functions; $D=10$, $\sigma=0.2$ &
+        Baseline &
+        48 \\
 
-Candidate programs are extracted, checked, and executed as described in the
-Methodology. After a valid execution, the framework measures the clean gap of
-the returned solution. A child replaces the incumbent only if this gap is
-strictly smaller. A valid child that does not improve the gap is not counted
-as an execution failure. The recorded feedback mechanism adds meta-feedback
-after $K_{\mathrm{fail}}=3$ consecutive execution failures.
+        GPT-6 Luna &
+        Five selected functions; $D\in\{10,50\}$,
+        $\sigma\in\{0,0.2\}$ &
+        Baseline, Vectorization &
+        80 \\
 
-For each completed synthesis condition, a champion is selected from the
-eligible recorded candidates using the smallest clean gap. Where several runs
-cover the same condition, their candidates are considered together. The
-previous selection policy breaks equal-gap ties by choosing the candidate
-with fewer recorded evaluations and retains the existing record order if
-those values tie as well. Benchmark results are not involved in this choice.
-The selected source code is then held fixed for independent testing.
+        GPT-6 Luna (additional) &
+        $f_{10}$; $D=10$, $\sigma=0.2$ &
+        Baseline &
+        1 \\
 
-The archived run record should identify the selected program, its source-code
-hash, synthesis run and generation, clean gap, and actual evaluation count.
-A condition without a valid candidate cannot be reported as having a
-champion. \emph{[Insert the confirmed synthesis timeout, run repetitions,
-and any budget-overrun or selection exclusions relevant to the retained
-champions.]}
+        \hline
+    \end{tabularx}
 
-% VERIFY against current records: synthesis limit and candidate allowance,
-% failure handling, timeout, champion eligibility, code hash and tie rules.
+    \vspace{4pt}
+    \parbox{\textwidth}{\footnotesize
+        Both information modes are considered, except for the additional
+        GPT-6 Luna condition, which uses the Explicit mode.
+        The extended Qwen3-Coder-Next investigation includes ten
+        conditions shared with the common configuration.
+    }
+\end{table}
 
-%==============================================================================
+Each synthesis run uses BBOB instance~1 with problem seed~43.
+The function, instance, dimension, noise coefficient, and prompt
+configuration remain fixed throughout the run. Synthesis is limited
+to ten generations, with a configured evaluation budget of
+$B_{\mathrm{synth}}=100{,}000$ objective evaluations per candidate.
+The actual number of evaluations is recorded, although the configured
+budget is not strictly enforced during synthesis, as discussed in
+Section~\ref{subsec:candidate_validation_execution}.
+
+For each experimental condition, the successfully evaluated candidate
+with the smallest clean returned-solution gap is selected as the
+champion. If multiple synthesis runs correspond to the same condition,
+selection considers the eligible candidates across those runs.
+The selected champion is subsequently evaluated on independent
+benchmark instances, without further modification or selection based
+on benchmark performance.
+
+Table~\ref{tab:experiment_counts} summarizes the number of synthesis
+runs, recorded candidates, selected champions, and independent
+benchmark trials for each language model.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Summary of algorithm synthesis and independent benchmarking.}
+    \label{tab:experiment_counts}
+    \small
+    \setlength{\tabcolsep}{4pt}
+    \begin{tabularx}{\textwidth}{
+        >{\raggedright\arraybackslash}X r r r r
+    }
+        \hline
+        Model & Runs & Candidates & Champions & Trials \\
+        \hline
+        Qwen2.5-Coder-14B & 480 & 4,800 & 480 & 9,600 \\
+        Qwen2.5-Coder-32B & 480 & 4,800 & 480 & 9,600 \\
+        Qwen3-Coder-Next  & 523 & 5,230 & 518 & 10,360 \\
+        GPT-6 Luna        & 131 & 998   & 81  & 1,620 \\
+        \hline
+        Total & 1,614 & 15,828 & 1,559 & 31,180 \\
+        \hline
+    \end{tabularx}
+
+    \vspace{4pt}
+    \parbox{\textwidth}{\footnotesize
+        Candidate counts refer to recorded candidates.
+        Benchmark trial counts exclude classical reference optimizers.
+    }
+\end{table}
+
+\FloatBarrier
+
+%=============================================================================
 \section{Independent Benchmarking}
 \label{sec:independent_benchmark}
-%==============================================================================
+%=============================================================================
 
-After champion selection, independent benchmarking evaluates the fixed
-programs and reference optimizers on instances not used during synthesis. In the previously
-documented schedule, each condition has 20 trials. For trial
-$r\in\{1,\ldots,20\}$, the BBOB instance $i_r$ and seed $s_r$ are
+Each selected champion is evaluated on 20 BBOB instances distinct from
+the synthesis instance. For trial $r\in\{1,\ldots,20\}$, the instance
+identifier and corresponding seed are
 \begin{equation}
     i_r=r+1,\qquad s_r=42+i_r.
     \label{eq:experiment_instance_seed_schedule}
 \end{equation}
-Thus, the evaluation uses instances 2--21 and seeds 44--63. The reference
-optimizers and generated champion are tested on the same set of instances
-within each comparison, although their internal random-number sequences need
-not coincide. Clean gaps are calculated relative to the known optimum of the
-corresponding instance.
+This gives instances 2--21 and seeds 44--63. The generated optimizers and
+classical references use the same instance--seed schedule within each
+reported comparison. Matching the seeds controls the trial configuration
+but does not imply identical random-number consumption by different
+algorithms. Each clean gap is measured relative to the known optimum of
+its own instance.
 
-The objective-evaluation budget is set by dimension:
+The retained comparisons use a fixed evaluation budget rather than the
+dimension-dependent allowance found in older benchmark records:
 \begin{equation}
-    B_{\mathrm{eval}}=10{,}000D.
+    B_{\mathrm{eval}}=100{,}000,
     \label{eq:experiment_benchmark_budget}
 \end{equation}
-At $D=2,3,5,10$, this permits 20,000, 30,000, 50,000, and 100,000
-objective evaluations per trial, respectively. The multiplier is a choice
-made for this study; evaluating performance against function-call budgets
-follows standard black-box benchmarking practice
-\cite{Hansen2016Procedure,Beiranvand2017}. This budget differs from the
-candidate allowance used during synthesis.
+for $D=2$, $10$, and $50$. Objective-evaluation counts provide a common
+measure of search effort \cite{Hansen2016Procedure,Beiranvand2017}.
+Repeated evaluations at the same point and initial population evaluations
+count toward the budget. The documented benchmark wrapper prevents further
+actual objective evaluations once the allowance is exhausted; subsequent
+requests receive the last observed value. A program may terminate before
+reaching the limit. The separate clean assessment of its returned point
+is outside the search budget and is not used as a performance measure in
+the reported benchmark profiles.
 
-All actual objective queries count, including repeated calls at the same
-point. The recorded benchmark wrapper stops further objective evaluations
-at the budget boundary and returns the last observed value for subsequent
-requests. An optimizer may stop earlier, but unused evaluations are not
-redistributed across restarts. Clean diagnostic evaluation of a returned
-point is excluded from the optimizer's query budget.
-
-The documented benchmark applies a 30-second execution timeout to
-generated programs, while the classical reference implementations have no
-matching timeout. This difference should be retained in the report because
-the comparison equalizes objective evaluations, not wall-clock execution
-time. \emph{[Confirm the timeout policy and treatment of any terminated trials
-for the current runs.]}
-
-Table~\ref{tab:reference_optimizers} records the reference implementations
-and parameters from the previously documented benchmark configuration. CMA-ES, DE, and PSO are
-run under the same function, dimension, instance, and observation conditions
-as the champion being compared.
+The benchmark compares the generated programs with CMA-ES, DE, and PSO.
+Table~\ref{tab:reference_optimizers} records the documented reference
+implementations and parameter settings. Historical provenance identifies
+the reference methods and their evaluation budgets, but does not
+independently establish every package version or parameter setting for
+every saved run.
 
 \begin{table}[htbp]
     \centering
-    \caption{Reference optimizer implementations and benchmark settings.}
+    \caption{Documented reference optimizer settings.}
     \label{tab:reference_optimizers}
     \small
     \setlength{\tabcolsep}{4pt}
-    \renewcommand{\arraystretch}{1.12}
-    \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.20\textwidth} >{\raggedright\arraybackslash}p{0.23\textwidth} >{\raggedright\arraybackslash}X}
+    \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.15\textwidth} >{\raggedright\arraybackslash}p{0.22\textwidth} >{\raggedright\arraybackslash}X}
         \hline
         Optimizer & Implementation & Configuration \\
         \hline
-        CMA-ES & \texttt{cma} 4.4.4 &
-        Uniform starting point; $\sigma_0=(u-l)/6$; bounded search;
-        default population and stopping settings. \\
-        DE & SciPy 1.18.0 &
-        Population multiplier 15; \texttt{polish=False};
+        CMA-ES & \texttt{cma} 4.4.4 & Uniform starting point;
+        $\sigma_0=(u-l)/6$; bounded search; default population and stopping settings. \\
+        DE & SciPy 1.18.0 & Population multiplier 15; \texttt{polish=False};
         $\mathrm{maxiter}=\max(1,\lfloor B_{\mathrm{eval}}/(15D)\rfloor)$;
         other library defaults. \\
-        PSO & Repository NumPy code &
+        PSO & Repository NumPy implementation &
         $n=\min(50,\max(10,5D))$; $w=0.729$;
-        $c_1=c_2=1.49445$; bounded positions, uniform initial
-        positions, velocity scale 0.1. \\
+        $c_1=c_2=1.49445$; clipped positions; uniform initial positions
+        and velocity scale 0.1. \\
         \hline
     \end{tabularx}
 \end{table}
 
-The wrapper records actual function-call counts independently of the
-optimizers' own counters. This matters for DE in particular: its initial
-population evaluation consumes part of the budget, so the configured
-iteration count is not itself a guarantee of an exact number of calls.
-The final comparison should use the measured query counts. The reported
-settings and package versions require confirmation against the retained
-benchmark environment.
+Benchmark performance is measured in objective evaluations rather
+than optimizer iterations, providing a common evaluation budget
+across all optimizers regardless of their search mechanisms.
 
-% CHECK benchmark manifests: instance and seed lists, budget scaling,
-% baseline versions, 30s timeout, runtime failure policy and actual call caps.
+Convergence and ECDF profiles are constructed from the clean
+optimality gaps recorded in the IOH traces and evaluated at
+300 logarithmically spaced checkpoints between 1 and
+$B_{\mathrm{eval}}$. The best recorded gap is carried forward
+between observations and after termination. Until the first
+observation, the gap is treated as infinite. Trials with execution
+failures retain their recorded search progress, while failures
+without observations are assigned infinite gaps. Missing or
+unexecuted trials are not substituted for completed trial records.
 
-Convergence and ECDF are calculated from the clean gaps of queried points, even when the
-optimizer receives noisy objective observations. Clean
-values are used by the analysis pipeline and are not passed back to the
-optimizer as additional fitness information. The convergence trace records
-the smallest clean gap found up to each evaluation count. Plots summarize
-these traces by the median and the 25th--75th percentile range across trials.
-If a trial terminates early, its last best-so-far value is carried forward
-for plotting without implying further evaluations.
+Convergence is summarized by the median and interquartile range
+across the 20 trials. For logarithmic visualization, non-finite
+summaries are omitted and finite gaps below $10^{-12}$ are
+displayed at this threshold without affecting target attainment.
 
-For the ECDF, the first attainment of each accuracy target is recorded.
-All optimizers in a plotted comparison use the same target set, and
-unattained targets remain in the denominator.
-Because the targets are adaptive, their number, precision range, and
-construction rule must be recorded: changing those choices can change the
-ECDF even when the underlying search traces are identical.
+The ECDF uses 51 logarithmically spaced adaptive accuracy targets
+for each function. Target bounds are determined by pooling the
+trial traces included in each comparison. The lower bound is
+the minimum of the per-trial smallest positive finite gaps for
+deterministic comparisons, and their fifth percentile for
+comparisons involving stochastic evaluation. These bounds are
+floored at $10^{-8}$ and $10^{-3}$, respectively. The upper bound
+is the median of the first positive finite gaps, clipped to
+$[10^2,10^4]$. If a valid target range cannot be established,
+the fallback intervals are $[10^{-8},10^2]$ and
+$[10^{-2},10^3]$, respectively.
 
-\noindent\emph{[Insert the adaptive target-generation rule from the plotting
-code: number of targets, bounds or quantiles, scale, grouping, and how the
-target set is shared across methods.]}
+All curves within a comparison use the same function-specific
+target set. Comparisons spanning multiple noise coefficients or
+dimensions also share these targets. ECDFs aggregated across
+function families or the full BBOB suite assign equal weight
+to each function. Since the targets are derived from the included
+traces, the resulting ECDFs describe performance relative to
+comparison-specific accuracy ranges.
 
-The chapter must specify whether clean query traces were recorded during
-execution or reconstructed afterward, and how runs with partial or no valid
-queries enter the curves. These points affect both the observed convergence
-and target attainment; they cannot be inferred from the final returned
-solution alone.
-
-\noindent\emph{[Insert the exact clean-trace source, treatment of failures,
-non-finite gaps, early termination, and any resampling of evaluation counts.]}
-
-%==============================================================================
+%=============================================================================
 \section{Results and Analysis}
 \label{sec:benchmark_results}
-%==============================================================================
+%=============================================================================
 
-The benchmark results are presented as paired convergence and ECDF plots. The first
-measure shows the clean gap of the best point queried so far; the second
-shows how many accuracy targets have been reached within the available
-function evaluations. Reading them together distinguishes a method that
-improves early but later stalls from one that makes progress later in the
-search. The ECDF targets are shared within each plotted comparison; curves
-based on different adaptive target sets should not be compared by height
-alone.
+The benchmark results are analyzed using convergence and ECDF profiles.
+The extended BBOB investigation provides an overview of optimization
+performance across the full benchmark suite. Subsequent comparisons
+examine the influence of language models, prompt strategies, environment
+information, noise intensity, and problem dimensionality.
 
-The placeholders below correspond to the retained settings
-\texttt{std}=2, 10, and 50. Each pair should use the same model, prompt
-condition, dimension, and benchmark group. The earlier figure interpretations
-are not transferred to these settings without checking the corresponding plots.
 
-\begin{figure}[p]
+Figure~\ref{fig:experiment_full_suite} summarizes the Explicit Baseline
+Qwen3-Coder-Next experiment over all 24 BBOB functions at $D=10$ and
+$\sigma=0.2$. The generated algorithms initially attain fewer targets than
+the classical references. At approximately $10^3$ evaluations their
+aggregated attainment is 17.5\%, compared with 57.3\% for CMA-ES. CMA-ES
+attains 72.3\% of the targets by approximately $10^4$ evaluations and
+makes little further progress in this measure. The generated algorithms
+continue improving, from 39.2\% at approximately $10^4$ evaluations to
+61.9\% at the budget limit. They finish above PSO (55.7\%) but below
+CMA-ES (72.4\%) and DE (68.8\%). This difference between early and late
+performance is important: the generated algorithms remain capable of
+finding better points during the later part of the search, even though
+their overall target attainment is lower than that of the two strongest
+references.
+
+\begin{figure}[htbp]
     \centering
-    % Replace both placeholders with the matching CURRENT std=2 images.
-    \fbox{\parbox[c][0.27\textheight][c]{0.90\textwidth}{\centering
-        Convergence curves --- \texttt{std}=2\\[3pt]
-        \emph{[Insert figure and identify configuration]}}}
-    \par\smallskip
-    \fbox{\parbox[c][0.27\textheight][c]{0.90\textwidth}{\centering
-        Target-attainment ECDF --- \texttt{std}=2\\[3pt]
-        \emph{[Insert matching figure]}}}
-    \caption[Convergence and ECDF: std 2]{Clean best-so-far convergence
-    (top) and target-attainment ECDF (bottom) for \texttt{std}=2.
-    \emph{[Add model, prompt condition, dimension, and plotted functions.]}}
-    \label{fig:experiment_profile_std2}
+    \includegraphics[width=\textwidth,height=0.72\textheight,keepaspectratio]{images/experiments/06_extended_bbob/explicit_all_functions_aggregate_ecdf.png}
+    \caption[Extended BBOB experiment: aggregated ECDF]{Aggregated target-attainment ECDF over all 24 BBOB functions for the Explicit Baseline Qwen3-Coder-Next champions and classical reference optimizers ($D=10$, $\sigma=0.2$). Each function has equal weight.}
+    \label{fig:experiment_full_suite}
 \end{figure}
 
-% RESULTS TODO (std=2): State a concrete observation from the actual plot.
-% Compare early and final progress only if the plotted curves support it.
+The full-suite average conceals differences between landscape families.
+Table~\ref{tab:experiment_family_attainment} summarizes final attainment
+from the corresponding family ECDFs. On highly ill-conditioned functions,
+Qwen3-Coder-Next attains only 44.4\% of the targets, compared with 69.3\%
+for DE and 64.0\% for CMA-ES. Its attainment is closer to that of the
+classical references on the low or moderately conditioned group and
+multimodal functions with weak global structure. On the latter group,
+the generated champions reach 70.4\%, exceeding CMA-ES and PSO, although
+DE attains slightly more targets. These differences show why performance
+on a small set of functions cannot be taken as representative of the
+entire benchmark suite.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Final target attainment (\%) from the Explicit full-suite
+    family ECDFs at 100,000 evaluations. Each entry averages the function
+    ECDFs of the corresponding family.}
+    \label{tab:experiment_family_attainment}
+    \small
+    \setlength{\tabcolsep}{4pt}
+    \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X r r r r}
+        \hline
+        Function family & Qwen3 & CMA-ES & DE & PSO \\
+        \hline
+        Separable & 55.2 & 75.6 & 64.7 & 61.0 \\
+        Low/moderate conditioning & 75.7 & 77.9 & 81.0 & 57.5 \\
+        Highly ill-conditioned & 44.4 & 64.0 & 69.3 & 33.2 \\
+        Multimodal, adequate global structure & 66.4 & 80.1 & 59.3 & 62.1 \\
+        Multimodal, weak global structure & 70.4 & 65.3 & 71.9 & 64.9 \\
+        \hline
+    \end{tabularx}
+\end{table}
+
+Individual profiles illustrate the variation within these families.
+On Attractive Sector ($f_6$), the generated champion reaches a final
+median recorded gap of approximately $2.87\times10^{-5}$ and attains
+89.0\% of its targets, exceeding all three references. In contrast, on
+highly conditioned Ellipsoidal ($f_{10}$), its median gap remains about
+$2.35\times10^3$ and target attainment is 21.0\%, whereas DE reaches
+79.7\%. Three of the generated optimizer's 20 trials on $f_{10}$ terminate
+with a matrix-dimension mismatch after 99,996 evaluations. Their recorded
+search observations remain in the curves according to the benchmark
+protocol. The case illustrates that progress during search is distinct
+from reliable termination. The detailed profiles are reported in
+Appendix~\ref{app:benchmark_profiles}. The full-suite Implicit results
+are also provided there separately: the 19 additional functions have
+30-second limits for Implicit champions and 60-second limits for Explicit
+champions, so a direct full-suite ranking of the information modes would
+confound the prompt comparison with the execution limit.
+
+\FloatBarrier
+
+Figures~\ref{fig:experiment_models_conv} and \ref{fig:experiment_models_ecdf}
+compare Qwen2.5-Coder-32B and Qwen3-Coder-Next under the same Explicit
+Baseline synthesis and benchmark conditions on the five common functions
+($D=10$, $\sigma=0.2$). On Sphere, the Qwen3 champion reaches a zero median
+recorded gap and attains the complete target set, whereas the Qwen 32B
+champion retains a median gap of 4.94 and attains 45.2\% of the targets.
+The difference is reversed on Rastrigin, where Qwen 32B obtains a final
+median gap of 13.10 compared with 28.56 for Qwen3. The corresponding ECDF
+attainment is 90.8\% and 76.6\%, respectively, with Qwen 32B also exceeding
+the three classical references in final target attainment.
 
 \begin{figure}[p]
     \centering
-    % Replace both placeholders with the matching CURRENT std=10 images.
-    \fbox{\parbox[c][0.27\textheight][c]{0.90\textwidth}{\centering
-        Convergence curves --- \texttt{std}=10\\[3pt]
-        \emph{[Insert figure and identify configuration]}}}
-    \par\smallskip
-    \fbox{\parbox[c][0.27\textheight][c]{0.90\textwidth}{\centering
-        Target-attainment ECDF --- \texttt{std}=10\\[3pt]
-        \emph{[Insert matching figure]}}}
-    \caption[Convergence and ECDF: std 10]{Clean best-so-far convergence
-    (top) and target-attainment ECDF (bottom) for \texttt{std}=10.
-    \emph{[Add model, prompt condition, dimension, and plotted functions.]}}
-    \label{fig:experiment_profile_std10}
+    \includegraphics[width=\textwidth,height=0.80\textheight,keepaspectratio]{images/experiments/01_model_comparison/matched_models_convergence.png}
+    \caption[Language-model comparison: convergence]{Convergence of the Qwen 32B and Qwen3-Coder-Next Explicit Baseline champions and classical references on the five common functions ($D=10$, $\sigma=0.2$). Lines show median recorded clean best-so-far gaps; shaded regions span the 25th to 75th percentiles.}
+    \label{fig:experiment_models_conv}
+\end{figure}
+\begin{figure}[p]
+    \centering
+    \includegraphics[width=\textwidth,height=0.80\textheight,keepaspectratio]{images/experiments/01_model_comparison/matched_models_ecdf.png}
+    \caption[Language-model comparison: ECDF]{Target-attainment ECDFs for the comparison in Figure~\ref{fig:experiment_models_conv}. All curves within each function use the same adaptive target array.}
+    \label{fig:experiment_models_ecdf}
 \end{figure}
 
-% RESULTS TODO (std=10): Discuss the most informative supported result;
-% avoid repeating a five-function walkthrough if it adds no interpretation.
+The comparison also shows conditions under which neither generated
+champion is the strongest method. On Discus, DE attains 84.1\% of the
+targets, compared with 49.3\% for Qwen 32B and 43.4\% for Qwen3. On
+Rosenbrock, Qwen3 attains 97.8\%, but the final median gap remains about
+7.36; the high attainment reflects the adaptive targets rather than
+convergence to the exact optimum. These profiles do not establish a
+consistent performance ranking of the language models. The comparison
+including Qwen 14B is reported descriptively in the appendix because its
+historical timeout is unverified for the selected conditions.
+
+\FloatBarrier
+
+The smaller GPT-6 Luna experiment provides a further comparison under
+matching conditions on Sphere, Rosenbrock, and Discus
+(Figures~\ref{fig:experiment_luna_conv} and \ref{fig:experiment_luna_ecdf}).
+On Sphere, Luna and Qwen3 eventually attain the complete target set, but
+Luna reaches 62.8\% of the targets at approximately $10^3$ evaluations,
+compared with 31.2\% for Qwen3. On Rosenbrock, Luna also makes faster
+initial progress, although Qwen3 finishes with a slightly lower median
+gap. The clearest difference is on Discus: Luna achieves a median gap
+of 3.25 and 62.4\% target attainment, compared with 39.42 and 38.1\% for
+Qwen 32B, and 74.32 and 33.8\% for Qwen3. DE remains stronger on this
+function, attaining 66.0\% of the targets in the same comparison. The
+three-function experiment shows that a different model can produce useful
+optimizers under the same synthesis configuration, but its smaller
+coverage does not support an overall ranking against the three Qwen
+models.
 
 \begin{figure}[p]
     \centering
-    % Replace both placeholders with the matching CURRENT std=50 images.
-    \fbox{\parbox[c][0.27\textheight][c]{0.90\textwidth}{\centering
-        Convergence curves --- \texttt{std}=50\\[3pt]
-        \emph{[Insert figure and identify configuration]}}}
-    \par\smallskip
-    \fbox{\parbox[c][0.27\textheight][c]{0.90\textwidth}{\centering
-        Target-attainment ECDF --- \texttt{std}=50\\[3pt]
-        \emph{[Insert matching figure]}}}
-    \caption[Convergence and ECDF: std 50]{Clean best-so-far convergence
-    (top) and target-attainment ECDF (bottom) for \texttt{std}=50.
-    \emph{[Add model, prompt condition, dimension, and plotted functions.]}}
-    \label{fig:experiment_profile_std50}
+    \includegraphics[width=\textwidth,height=0.80\textheight,keepaspectratio]{images/experiments/07_luna_comparison/luna_and_qwen_convergence.png}
+    \caption[GPT-6 Luna comparison: convergence]{Convergence of GPT-6 Luna, Qwen 32B, and Qwen3-Coder-Next Explicit Baseline champions alongside the classical references on $f_1$, $f_8$, and $f_{11}$ ($D=10$, $\sigma=0.2$).}
+    \label{fig:experiment_luna_conv}
+\end{figure}
+\begin{figure}[p]
+    \centering
+    \includegraphics[width=\textwidth,height=0.80\textheight,keepaspectratio]{images/experiments/07_luna_comparison/luna_and_qwen_ecdf.png}
+    \caption[GPT-6 Luna comparison: ECDF]{Target-attainment ECDFs for the comparison in Figure~\ref{fig:experiment_luna_conv}, using shared targets within each function.}
+    \label{fig:experiment_luna_ecdf}
 \end{figure}
 
 \FloatBarrier
 
-% ANALYSIS TODO: Add two or three specific matched comparisons only after
-% checking the current results. A prompt comparison must hold model,
-% function, dimension, noise, and information mode fixed. A model
-% comparison must hold prompt configuration and benchmark setting fixed.
-% If the model or target sets differ between the three figures, report
-% them as illustrative profiles rather than causal evidence about noise.
+The next comparison holds the language model fixed and varies the
+strategy scaffold. Figures~\ref{fig:experiment_strategies_conv} and
+\ref{fig:experiment_strategies_ecdf} show the four Qwen3-Coder-Next
+Explicit champions on each common function at $D=10$ and $\sigma=0.2$.
+Baseline, Guided, and Vectorization all attain the complete target set
+on Sphere, while Thinking retains a median gap of about 20.11. Adding
+strategy-specific instructions does not therefore ensure better results
+than the shared Baseline prompt.
 
-These profiles describe specific benchmark conditions, not an overall
-ranking of models or prompting strategies. To compare prompt strategies,
-the model, function, dimension, environment-information mode, and noise level
-must be held fixed. Model comparisons require matching prompts and benchmark
-conditions. ECDFs constructed with different adaptive targets cannot be
-compared directly by their heights.
+\begin{figure}[p]
+    \centering
+    \includegraphics[width=\textwidth,height=0.80\textheight,keepaspectratio]{images/experiments/02_prompt_strategies/qwen3_strategies_convergence.png}
+    \caption[Strategy scaffold comparison: convergence]{Convergence of the four Qwen3-Coder-Next Explicit strategy champions and classical references on the five common functions ($D=10$, $\sigma=0.2$).}
+    \label{fig:experiment_strategies_conv}
+\end{figure}
+\begin{figure}[p]
+    \centering
+    \includegraphics[width=\textwidth,height=0.80\textheight,keepaspectratio]{images/experiments/02_prompt_strategies/qwen3_strategies_ecdf.png}
+    \caption[Strategy scaffold comparison: ECDF]{Target-attainment ECDFs for the four strategy scaffolds in Figure~\ref{fig:experiment_strategies_conv}.}
+    \label{fig:experiment_strategies_ecdf}
+\end{figure}
 
-\noindent\emph{[After inserting the figures, add a short discussion of the
-main observations supported by matched conditions, with figure or appendix
-references. Do not infer conclusions from unmatched profiles.]}
+Vectorization illustrates how performance can vary between functions. On Rosenbrock, it retains a final median gap of approximately
+454 and attains 42.2\% of the targets, whereas Guided and Baseline both
+attain more than 94\%. On Discus, however, Vectorization finishes with
+a median gap of 0.219 and 86.1\% attainment, exceeding DE in both measures.
+It also attains 93.3\% on Rastrigin, with a final median gap of 5.01. On
+Gallagher, Thinking attains 54.1\% of the targets while Vectorization and
+Guided reach only 9.6\% and 2.5\%. No scaffold consistently produces the
+strongest champion across the five functions. Since the shared prompt
+already contains guidance on array operations and algorithm descriptions,
+these differences concern the additional scaffold instructions, not the
+presence or absence of vectorized operations or reasoning in the generated
+programs themselves.
+
+\FloatBarrier
+
+Figures~\ref{fig:experiment_modes_conv} and \ref{fig:experiment_modes_ecdf}
+examine the effect of varying the initial information about the stochastic
+objective, using Qwen3-Coder-Next and the Baseline scaffold at $D=10$ and
+$\sigma=0.2$. Both Explicit and Implicit champions attain all targets on
+Sphere, although the Explicit champion progresses faster initially.
+A larger difference appears on Rastrigin: the Explicit champion attains
+84.3\% of the targets with a final median gap of 28.56, while the Implicit
+champion attains 37.2\% with a median gap of 202.90. The direction reverses
+on Discus, where the Implicit champion attains 55.7\%, compared with
+43.4\% for Explicit, and obtains a smaller final median gap.
+
+\begin{figure}[p]
+    \centering
+    \includegraphics[width=\textwidth,height=0.80\textheight,keepaspectratio]{images/experiments/03_environment_information/qwen3_modes_convergence.png}
+    \caption[Environment-information comparison: convergence]{Convergence of Qwen3-Coder-Next Baseline champions generated with Implicit and Explicit environment information, alongside classical references ($D=10$, $\sigma=0.2$).}
+    \label{fig:experiment_modes_conv}
+\end{figure}
+\begin{figure}[p]
+    \centering
+    \includegraphics[width=\textwidth,height=0.80\textheight,keepaspectratio]{images/experiments/03_environment_information/qwen3_modes_ecdf.png}
+    \caption[Environment-information comparison: ECDF]{Target-attainment ECDFs for the Implicit and Explicit comparison in Figure~\ref{fig:experiment_modes_conv}.}
+    \label{fig:experiment_modes_ecdf}
+\end{figure}
+
+Providing explicit information about stochastic evaluation can thus be
+associated with better performance on some functions, but the advantage
+is not uniform. These comparisons concern the retained programs obtained
+from the two synthesis configurations, rather than the distribution of
+outcomes over repeated independent synthesis runs. Benchmark repetitions
+on different instances quantify variation in the fixed programs' search
+performance; they do not quantify the reproducibility of LLM generation.
+
+\FloatBarrier
+
+The influence of the stochastic environment is examined on Rosenbrock and
+Rastrigin in Figures~\ref{fig:experiment_noise_conv} and
+\ref{fig:experiment_noise_ecdf}. Qwen3-Coder-Next Explicit Baseline
+champions are compared at $D=10$ for all four noise coefficients. For each
+function, the targets are shared across the four noise panels, including
+the deterministic condition. On Rosenbrock, the clean-condition champion
+attains all targets, whereas the champion for $\sigma=0.05$ attains only
+17.2\% and retains a median gap of approximately 785. At $\sigma=0.1$
+and $0.2$, the corresponding champions recover to 41.8\% and 45.1\%
+attainment, respectively. At the highest tested noise coefficient, the
+Qwen3 champion attains more targets than any of the three references in
+that panel, although its final median gap remains about 7.36.
+
+\begin{figure}[p]
+    \centering
+    \includegraphics[width=\textwidth,height=0.80\textheight,keepaspectratio]{images/experiments/04_noise_conditions/qwen3_across_noise_convergence.png}
+    \caption[Noise-condition comparison: convergence]{Convergence on Rosenbrock and Rastrigin at $D=10$ across the four noise coefficients. Each Qwen3-Coder-Next Explicit Baseline champion is synthesized and benchmarked under the corresponding noise condition.}
+    \label{fig:experiment_noise_conv}
+\end{figure}
+\begin{figure}[p]
+    \centering
+    \includegraphics[width=\textwidth,height=0.80\textheight,keepaspectratio]{images/experiments/04_noise_conditions/qwen3_across_noise_ecdf.png}
+    \caption[Noise-condition comparison: ECDF]{Target attainment for Figure~\ref{fig:experiment_noise_conv}. Each function uses one target array shared across all four noise conditions and optimizers.}
+    \label{fig:experiment_noise_ecdf}
+\end{figure}
+
+On Rastrigin, the generated champions do not exhibit a monotonic reduction
+in final attainment as noise increases. The highest final attainment
+among the four generated champions occurs at $\sigma=0.1$ (82.0\%),
+compared with 73.0\% under clean evaluation. CMA-ES still reaches a
+higher fraction of targets in each noise condition. The non-monotonic
+results cannot be attributed to the noise coefficient alone because a
+different program is selected at each coefficient. The experiment tests
+the framework's ability to produce optimizers for different stochastic
+settings, not how an unchanged optimizer responds to increasing noise.
+
+\FloatBarrier
+
+Finally, Figures~\ref{fig:experiment_dims_conv} and
+\ref{fig:experiment_dims_ecdf} compare the same two functions at dimensions
+2, 10, and 50, holding the noise coefficient at $\sigma=0.2$ and retaining
+the Explicit Baseline configuration. The budget remains 100,000 evaluations
+in every dimension. On Rosenbrock, Qwen3 attains 100\%, 45.1\%, and 9.9\%
+of the common targets at dimensions 2, 10, and 50, respectively. Its final
+median gap increases from zero to approximately 7.36 and $2.53\times10^3$.
+At $D=50$, CMA-ES attains 25.8\% of the targets, while DE and PSO remain
+below the generated champion. On Rastrigin, Qwen3 attainment also falls,
+from 39.5\% at $D=2$ to 4.6\% at $D=50$. The classical references show
+substantial losses in target attainment at the higher dimension as well.
+
+\begin{figure}[p]
+    \centering
+    \includegraphics[width=\textwidth,height=0.80\textheight,keepaspectratio]{images/experiments/05_dimensionality/qwen3_across_dimensions_convergence.png}
+    \caption[Dimensionality comparison: convergence]{Convergence on Rosenbrock and Rastrigin at $D=2$, $10$, and $50$ with $\sigma=0.2$. Each Qwen3-Coder-Next Explicit Baseline champion is synthesized for its corresponding dimension. All trials have the same evaluation budget.}
+    \label{fig:experiment_dims_conv}
+\end{figure}
+\begin{figure}[p]
+    \centering
+    \includegraphics[width=\textwidth,height=0.80\textheight,keepaspectratio]{images/experiments/05_dimensionality/qwen3_across_dimensions_ecdf.png}
+    \caption[Dimensionality comparison: ECDF]{Target attainment for Figure~\ref{fig:experiment_dims_conv}. For each function, the targets are shared across the three dimensions and all optimizers.}
+    \label{fig:experiment_dims_ecdf}
+\end{figure}
+
+The reduction in attainment reflects the more difficult higher-dimensional
+problems under the fixed evaluation allowance and the performance of the
+programs synthesized for those conditions. It does not establish the
+scalability of a single generated implementation. In particular, the
+strong low-dimensional results should not be extrapolated to problems of
+higher dimension.
+
+\FloatBarrier
+
+Taken together, the results show that LLaMEA can produce optimization
+programs that remain competitive with established methods on previously
+unused BBOB instances under stochastic evaluation. The full-suite
+comparison nevertheless places the generated champions below CMA-ES and
+DE in overall target attainment, and the prompt and model comparisons
+show substantial variation between problems. The observed search
+performance depends on the selected program and experimental condition;
+no model or scaffold consistently dominates the displayed comparisons.
+Since champions are selected separately for the different noise levels
+and dimensions, the experiments demonstrate performance of the synthesis
+framework under those conditions rather than robustness or transferability
+of one unchanged optimizer. The reported convergence and ECDF measures
+also describe recorded search progress, not the reliability of returned
+solutions. These distinctions limit the conclusions that can be drawn
+from the benchmark results without requiring additional performance
+measures in this chapter.

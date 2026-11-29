@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "finalize",
+  "status": "fail",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/candidate.json",
+    "sha256": "2b54ef9203f601369c8849f7533cbfe5f3e1eb53fa87521b9c16a1bf5f193346",
+    "bytes": 11714
+  },
+  "artifact": {
+    "path": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.html",
+    "sha256": "d136cda0b5c0423724523fde28c1a0a711b76f6d49847080089280329d3bf389",
+    "bytes": 889769
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "fail"
+  },
+  "failedStage": "browser-check",
+  "diagnostics": [
+    {
+      "code": "viewer/browser-check-runtime",
+      "severity": "error",
+      "message": "browser-check could not complete its Chrome inspection.",
+      "subject": {
+        "artifact": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.html"
+      },
+      "evidence": {
+        "reason": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome transport: Node v26.7.0, libuv 1.52.1, darwin; pid=34872, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+      },
+      "supportedFixes": [
+        "resolve the reported Chrome inspection error, then rerun browser-check"
+      ]
+    }
+  ],
+  "diagnosticSummary": {
+    "total": 1,
+    "shown": 1,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.finalize.json",
+    "summaryReceipt": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.finalize-summary.json",
+    "browserCheckReceipt": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 1465,
+  "browserCheck": {
+    "requested": true,
+    "ran": false
+  }
+}

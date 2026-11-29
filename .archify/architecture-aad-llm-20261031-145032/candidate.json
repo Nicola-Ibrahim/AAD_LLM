@@ -1,0 +1,221 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "AAD_LLM System Architecture",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Nicola-Ibrahim/AAD_LLM.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "1ce5ad54d275f8160dc16ee3384fa3c2d0c9e145"
+    },
+    "output": ".archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.html"
+  },
+  "components": [
+    {
+      "id": "notebook_entry",
+      "type": "frontend",
+      "label": "Notebook / job entry",
+      "sublabel": "Researcher invokes workflows",
+      "pos": [45, 65],
+      "size": [170, 72],
+      "sources": [{"path": "notebooks/02_synthesis.ipynb", "line": 1}, {"path": "notebooks/03_benchmark.ipynb", "line": 1}]
+    },
+    {
+      "id": "composition",
+      "type": "backend",
+      "label": "Dishka composition",
+      "sublabel": "Shared + context providers / scopes",
+      "pos": [300, 65],
+      "size": [205, 72],
+      "sources": [{"path": "src/shared/infra/di.py", "line": 16, "end_line": 52}, {"path": "src/evolution/infra/di.py", "line": 20, "end_line": 100}, {"path": "src/benchmark/infra/di.py", "line": 39, "end_line": 124}]
+    },
+    {
+      "id": "campaign",
+      "type": "backend",
+      "label": "Synthesis campaign",
+      "sublabel": "Plan tasks, recovery, parallel dispatch",
+      "pos": [55, 235],
+      "size": [210, 76],
+      "sources": [{"path": "src/evolution/application/campaign/service.py", "line": 23, "end_line": 44}, {"path": "src/evolution/application/campaign/service.py", "line": 91, "end_line": 115}]
+    },
+    {
+      "id": "single_synthesis",
+      "type": "backend",
+      "label": "Single synthesis",
+      "sublabel": "One experiment; one fixed instance",
+      "pos": [55, 385],
+      "size": [210, 76],
+      "sources": [{"path": "src/evolution/application/synthesis/service.py", "line": 21, "end_line": 43}, {"path": "src/evolution/application/synthesis/service.py", "line": 87, "end_line": 119}]
+    },
+    {
+      "id": "candidate_evaluation",
+      "type": "backend",
+      "label": "Candidate evaluation",
+      "sublabel": "Execute, validate, score candidate",
+      "pos": [355, 385],
+      "size": [220, 76],
+      "sources": [{"path": "src/evolution/application/synthesis/candidate_evaluation.py", "line": 49, "end_line": 54}, {"path": "src/evolution/application/synthesis/candidate_evaluation.py", "line": 82, "end_line": 123}]
+    },
+    {
+      "id": "scoring_rules",
+      "type": "backend",
+      "label": "Evolution scoring rules",
+      "sublabel": "Clean gap, fitness, failure penalties",
+      "pos": [355, 565],
+      "size": [220, 76],
+      "sources": [{"path": "src/evolution/domain/services/algorithm_scoring.py", "line": 26, "end_line": 53}, {"path": "src/shared/domain/scoring.py", "line": 1}]
+    },
+    {
+      "id": "benchmark_coordinator",
+      "type": "backend",
+      "label": "Benchmark workflows",
+      "sublabel": "Discover conditions, run / resume trials",
+      "pos": [700, 235],
+      "size": [220, 76],
+      "sources": [{"path": "src/benchmark/application/trials/coordinator.py", "line": 20, "end_line": 33}, {"path": "src/benchmark/application/trials/coordinator.py", "line": 119, "end_line": 175}]
+    },
+    {
+      "id": "benchmark_workload",
+      "type": "backend",
+      "label": "Condition workload",
+      "sublabel": "Champion selection + eligible conditions",
+      "pos": [700, 395],
+      "size": [220, 76],
+      "sources": [{"path": "src/benchmark/application/trials/workload.py", "line": 20, "end_line": 35}, {"path": "src/benchmark/application/trials/workload.py", "line": 180, "end_line": 234}]
+    },
+    {
+      "id": "analysis_usecases",
+      "type": "backend",
+      "label": "Analysis use cases",
+      "sublabel": "Load detached data; calculate requested study",
+      "pos": [950, 395],
+      "size": [230, 76],
+      "sources": [{"path": "src/benchmark/application/analysis/data_loader.py", "line": 83, "end_line": 123}, {"path": "src/benchmark/application/analysis/analyze_ecdf_and_convergence.py", "line": 19, "end_line": 52}]
+    },
+    {
+      "id": "analysis_rules",
+      "type": "backend",
+      "label": "Benchmark domain rules",
+      "sublabel": "ECDF, convergence, reliability statistics",
+      "pos": [950, 565],
+      "size": [230, 76],
+      "sources": [{"path": "src/benchmark/domain/services/ecdf.py", "line": 45, "end_line": 86}, {"path": "src/benchmark/domain/services/reliability.py", "line": 13, "end_line": 39}]
+    },
+    {
+      "id": "worker_pool",
+      "type": "cloud",
+      "label": "Process worker pool",
+      "sublabel": "Top-level picklable worker",
+      "pos": [45, 760],
+      "size": [205, 76],
+      "sources": [{"path": "src/evolution/infra/concurrency/process_worker_pool.py", "line": 22, "end_line": 35}, {"path": "src/evolution/infra/concurrency/worker.py", "line": 10, "end_line": 28}]
+    },
+    {
+      "id": "llamea_engine",
+      "type": "cloud",
+      "label": "LLaMEA adapter",
+      "sublabel": "Prompts + evolutionary session",
+      "pos": [315, 760],
+      "size": [205, 76],
+      "sources": [{"path": "src/evolution/infra/engines/llamea/runner.py", "line": 350, "end_line": 389}]
+    },
+    {
+      "id": "candidate_executor",
+      "type": "cloud",
+      "label": "Candidate executor",
+      "sublabel": "Shared adapter + timeout",
+      "pos": [585, 760],
+      "size": [180, 76],
+      "sources": [{"path": "src/shared/infra/execution/candidate_executor.py", "line": 11, "end_line": 31}]
+    },
+    {
+      "id": "benchmark_adapters",
+      "type": "cloud",
+      "label": "Trial + baseline adapters",
+      "sublabel": "Benchmark execution / solvers",
+      "pos": [900, 760],
+      "size": [205, 76],
+      "sources": [{"path": "src/benchmark/application/trials/runner.py", "line": 41, "end_line": 58}, {"path": "src/benchmark/infra/solvers/baselines.py", "line": 1, "end_line": 7}, {"path": "src/benchmark/infra/solvers/baselines.py", "line": 115}]
+    },
+    {
+      "id": "trace_storage",
+      "type": "cloud",
+      "label": "IOH trace storage",
+      "sublabel": "Trace reader + provenance repository",
+      "pos": [865, 1100],
+      "size": [235, 76],
+      "sources": [{"path": "src/benchmark/infra/io/trace_repository.py", "line": 50, "end_line": 63}, {"path": "src/benchmark/infra/io/trace_repository.py", "line": 307, "end_line": 320}]
+    },
+    {
+      "id": "bbob_factory",
+      "type": "cloud",
+      "label": "BBOB problem adapter",
+      "sublabel": "IOH lifecycle + noise strategy",
+      "pos": [585, 945],
+      "size": [220, 76],
+      "sources": [{"path": "src/shared/infra/problems/factory.py", "line": 1, "end_line": 26}, {"path": "src/shared/infra/problems/bbob.py", "line": 1}]
+    },
+    {
+      "id": "synthesis_repository",
+      "type": "database",
+      "label": "Synthesis repository",
+      "sublabel": "Evolution writes experiment records",
+      "pos": [45, 945],
+      "size": [220, 76],
+      "sources": [{"path": "src/evolution/infra/storage/synthesis/repository.py", "line": 1}, {"path": "src/evolution/domain/interfaces/synthesis_repository.py", "line": 1}]
+    },
+    {
+      "id": "benchmark_read_repository",
+      "type": "database",
+      "label": "Benchmark read adapter",
+      "sublabel": "Read-only synthesis projections",
+      "pos": [870, 945],
+      "size": [230, 76],
+      "sources": [{"path": "src/benchmark/infra/storage/sqlite_repository.py", "line": 1, "end_line": 55}, {"path": "src/benchmark/infra/storage/champions_repository.py", "line": 17, "end_line": 35}]
+    },
+    {
+      "id": "sqlite",
+      "type": "database",
+      "label": "SQLite / SQLAlchemy",
+      "sublabel": "Shared engine, WAL, session factory",
+      "pos": [315, 945],
+      "size": [220, 76],
+      "sources": [{"path": "src/shared/infra/database/engine.py", "line": 15, "end_line": 49}, {"path": "src/shared/infra/di.py", "line": 21, "end_line": 32}]
+    }
+  ],
+  "connections": [
+    {"id": "entry-to-di", "from": "notebook_entry", "to": "composition", "label": "opens workflow scope", "variant": "emphasis"},
+    {"id": "di-campaign", "from": "composition", "to": "campaign", "label": "injects collaborators"},
+    {"id": "di-single", "from": "composition", "to": "single_synthesis", "label": "resolves use case"},
+    {"id": "di-benchmark", "from": "composition", "to": "benchmark_coordinator", "label": "resolves use case"},
+    {"id": "di-analysis", "from": "composition", "to": "analysis_usecases", "label": "resolves use cases"},
+    {"id": "campaign-pool", "from": "campaign", "to": "worker_pool", "label": "dispatches experiment tasks"},
+    {"id": "pool-single", "from": "worker_pool", "to": "single_synthesis", "label": "worker-local execution"},
+    {"id": "single-engine", "from": "single_synthesis", "to": "llamea_engine", "label": "runs synthesis session"},
+    {"id": "engine-evaluation", "from": "llamea_engine", "to": "candidate_evaluation", "label": "evaluation callback"},
+    {"id": "eval-executor", "from": "candidate_evaluation", "to": "candidate_executor", "label": "executes generated code"},
+    {"id": "eval-scoring", "from": "candidate_evaluation", "to": "scoring_rules", "label": "uses clean scoring rules"},
+    {"id": "single-problem", "from": "single_synthesis", "to": "bbob_factory", "label": "creates objective problem"},
+    {"id": "single-write", "from": "single_synthesis", "to": "synthesis_repository", "label": "creates / records experiment"},
+    {"id": "campaign-write", "from": "llamea_engine", "to": "synthesis_repository", "label": "persists iterations / champion"},
+    {"id": "benchmark-workload", "from": "benchmark_coordinator", "to": "benchmark_workload", "label": "discovers eligible conditions"},
+    {"id": "workload-read", "from": "benchmark_workload", "to": "benchmark_read_repository", "label": "reads candidates / conditions"},
+    {"id": "benchmark-trials", "from": "benchmark_coordinator", "to": "benchmark_adapters", "label": "executes and resumes trials"},
+    {"id": "benchmark-problem", "from": "benchmark_adapters", "to": "bbob_factory", "label": "creates per-trial problem"},
+    {"id": "benchmark-executor", "from": "benchmark_adapters", "to": "candidate_executor", "label": "executes champion code", "labelDx": -94, "labelDy": 69},
+    {"id": "benchmark-traces", "from": "benchmark_adapters", "to": "trace_storage", "label": "writes IOH traces / provenance"},
+    {"id": "analysis-load", "from": "analysis_usecases", "to": "benchmark_read_repository", "label": "loads current champion data"},
+    {"id": "analysis-rules", "from": "analysis_usecases", "to": "analysis_rules", "label": "calculates requested metrics"},
+    {"id": "analysis-traces", "from": "analysis_usecases", "to": "trace_storage", "label": "reads trace data"},
+    {"id": "repo-db", "from": "synthesis_repository", "to": "sqlite", "label": "writes synthesis state"},
+    {"id": "read-db", "from": "benchmark_read_repository", "to": "sqlite", "label": "read-only access"}
+  ],
+  "cards": [
+    {"dot": "cyan", "title": "Application services", "items": ["SynthesisCampaign coordinates matrix planning and dispatch.", "Synthesis is the single-experiment workflow; benchmark and analysis use cases are independently resolvable."]},
+    {"dot": "amber", "title": "Infrastructure", "items": ["Process workers, LLaMEA/IOH adapters, candidate execution, storage and solver libraries perform external work."]},
+    {"dot": "violet", "title": "Domain and composition", "items": ["Evolution owns fitness and failure penalties; benchmark owns analytical statistics.", "Dishka providers wire dependencies and resource scopes; domain rules do not resolve adapters."]}
+  ]
+}

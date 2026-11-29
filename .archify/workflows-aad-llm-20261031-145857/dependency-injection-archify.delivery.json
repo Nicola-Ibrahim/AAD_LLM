@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "9dbecec8-bc89-4f1c-81a1-3c50b7f8a814",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/workflows-aad-llm-20261031-145857/dependency-injection-candidate.json",
+  "output": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/workflows-aad-llm-20261031-145857/dependency-injection-archify.html",
+  "specification": {
+    "sha256": "bc8744bc13b9f53d4de8718e1756b6deca6446a51503a086fcceeb4fa81c707e",
+    "bytes": 6042
+  },
+  "artifact": {
+    "sha256": "6bc7325058d5c383460431b7c1fa49b9da854a2e2f830bc6337ffd976a7471e7",
+    "bytes": 843151
+  }
+}

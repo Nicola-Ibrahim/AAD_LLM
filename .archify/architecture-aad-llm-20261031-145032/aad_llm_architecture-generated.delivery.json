@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "059becb4-3bda-401b-8643-98a4653efe8c",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/candidate.json",
+  "output": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.html",
+  "specification": {
+    "sha256": "2b54ef9203f601369c8849f7533cbfe5f3e1eb53fa87521b9c16a1bf5f193346",
+    "bytes": 11714
+  },
+  "artifact": {
+    "sha256": "d136cda0b5c0423724523fde28c1a0a711b76f6d49847080089280329d3bf389",
+    "bytes": 889769
+  }
+}

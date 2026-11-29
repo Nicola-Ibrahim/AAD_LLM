@@ -1,0 +1,208 @@
+{
+  "schema_version": 3,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "Benchmark Condition Readiness Lifecycle",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Nicola-Ibrahim/AAD_LLM.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "1ce5ad54d275f8160dc16ee3384fa3c2d0c9e145"
+    },
+    "output": ".archify/data-lifecycle-aad-llm-20261031-204049/benchmark-condition-lifecycle-archify.html"
+  },
+  "mainPath": [
+    "condition_found",
+    "inspect",
+    "run_ready"
+  ],
+  "states": [
+    {
+      "id": "condition_found",
+      "label": "Condition found",
+      "sublabel": "champion or baseline",
+      "type": "start",
+      "tag": "pending",
+      "sources": [
+        {
+          "path": "src/benchmark/application/trials/workload.py",
+          "line": 180,
+          "end_line": 190
+        },
+        {
+          "path": "src/benchmark/application/trials/models.py",
+          "line": 95,
+          "end_line": 113
+        }
+      ],
+      "step": "01"
+    },
+    {
+      "id": "inspect",
+      "label": "Inspect status",
+      "sublabel": "code + provenance + schedule",
+      "type": "decision",
+      "tag": "preflight",
+      "sources": [
+        {
+          "path": "src/benchmark/application/trials/workload.py",
+          "line": 63,
+          "end_line": 87
+        },
+        {
+          "path": "src/benchmark/domain/services/condition_status.py",
+          "line": 32,
+          "end_line": 102
+        }
+      ],
+      "step": "02"
+    },
+    {
+      "id": "run_ready",
+      "label": "Ready for trials",
+      "sublabel": "new or compatible partial",
+      "type": "success",
+      "tag": "execution follows",
+      "sources": [
+        {
+          "path": "src/benchmark/application/trials/runner.py",
+          "line": 87,
+          "end_line": 137
+        }
+      ],
+      "step": "03"
+    },
+    {
+      "id": "cached",
+      "label": "Condition cached",
+      "sublabel": "complete compatible result",
+      "type": "neutral",
+      "tag": "no execution",
+      "sources": [
+        {
+          "path": "src/benchmark/application/trials/runner.py",
+          "line": 110,
+          "end_line": 122
+        }
+      ]
+    },
+    {
+      "id": "missing_code",
+      "label": "Missing code",
+      "sublabel": "excluded; not an algorithm failure",
+      "type": "neutral",
+      "tag": "no trial",
+      "sources": [
+        {
+          "path": "src/benchmark/domain/services/condition_status.py",
+          "line": 49,
+          "end_line": 57
+        },
+        {
+          "path": "src/benchmark/application/trials/coordinator.py",
+          "line": 167,
+          "end_line": 174
+        }
+      ]
+    },
+    {
+      "id": "invalid_artifact",
+      "label": "Invalid artifact",
+      "sublabel": "reported as workflow error",
+      "type": "failure",
+      "tag": "needs attention",
+      "sources": [
+        {
+          "path": "src/benchmark/application/trials/workload.py",
+          "line": 63,
+          "end_line": 77
+        },
+        {
+          "path": "src/benchmark/application/trials/coordinator.py",
+          "line": 167,
+          "end_line": 171
+        }
+      ]
+    },
+    {
+      "id": "fresh_reset",
+      "label": "Fresh condition start",
+      "sublabel": "stale / forced history reset",
+      "type": "active",
+      "tag": "exact solver directory",
+      "sources": [
+        {
+          "path": "src/benchmark/application/trials/runner.py",
+          "line": 132,
+          "end_line": 137
+        }
+      ]
+    }
+  ],
+  "transitions": [
+    {
+      "id": "find-inspect",
+      "from": "condition_found",
+      "to": "inspect",
+      "label": "check"
+    },
+    {
+      "id": "inspect-ready",
+      "from": "inspect",
+      "to": "run_ready",
+      "label": "pending / partial"
+    },
+    {
+      "id": "inspect-cache",
+      "from": "inspect",
+      "to": "cached",
+      "label": "complete"
+    },
+    {
+      "id": "inspect-missing",
+      "from": "inspect",
+      "to": "missing_code",
+      "label": "missing code"
+    },
+    {
+      "id": "inspect-invalid",
+      "from": "inspect",
+      "to": "invalid_artifact",
+      "label": "artifact unreadable",
+      "variant": "security"
+    },
+    {
+      "id": "inspect-reset",
+      "from": "inspect",
+      "to": "fresh_reset",
+      "label": "stale / forced"
+    },
+    {
+      "id": "reset-ready",
+      "from": "fresh_reset",
+      "to": "run_ready",
+      "label": "start fresh"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "violet",
+      "title": "What status means",
+      "items": [
+        "Complete compatible provenance is reused without rerunning the condition.",
+        "Compatible partial provenance resumes by exact instance/seed identity.",
+        "Stale or forced fresh runs can remove the exact solver condition directory under the current reset policy."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Then follow the trial",
+      "items": [
+        "Ready conditions proceed to the Benchmark Trial Execution Lifecycle.",
+        "Missing champion code is excluded from execution; it is not converted to a failed optimization observation."
+      ]
+    }
+  ]
+}

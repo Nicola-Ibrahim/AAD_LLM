@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "finalize",
+  "status": "fail",
+  "type": "lifecycle",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/data-lifecycle-aad-llm-20261031-204049/benchmark-trial-lifecycle-candidate.json",
+    "sha256": "7ca31c2708ce6156ca9994deafdfc68ac764862a6f021148c8df96710c500d94",
+    "bytes": 6321
+  },
+  "artifact": {
+    "path": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/data-lifecycle-aad-llm-20261031-204049/benchmark-trial-lifecycle-archify.html",
+    "sha256": "eddef2a269489275cfad41cd87de1c25b42a28008905158e2f2359dec2d8725f",
+    "bytes": 845583
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "fail"
+  },
+  "failedStage": "browser-check",
+  "diagnostics": [
+    {
+      "code": "viewer/browser-check-runtime",
+      "severity": "error",
+      "message": "browser-check could not complete its Chrome inspection.",
+      "subject": {
+        "artifact": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/data-lifecycle-aad-llm-20261031-204049/benchmark-trial-lifecycle-archify.html"
+      },
+      "evidence": {
+        "reason": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome transport: Node v26.7.0, libuv 1.52.1, darwin; pid=34873, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+      },
+      "supportedFixes": [
+        "resolve the reported Chrome inspection error, then rerun browser-check"
+      ]
+    }
+  ],
+  "diagnosticSummary": {
+    "total": 1,
+    "shown": 1,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/data-lifecycle-aad-llm-20261031-204049/benchmark-trial-lifecycle-archify.finalize.json",
+    "summaryReceipt": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/data-lifecycle-aad-llm-20261031-204049/benchmark-trial-lifecycle-archify.finalize-summary.json",
+    "browserCheckReceipt": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/data-lifecycle-aad-llm-20261031-204049/benchmark-trial-lifecycle-archify.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 2645,
+  "browserCheck": {
+    "requested": true,
+    "ran": false
+  }
+}

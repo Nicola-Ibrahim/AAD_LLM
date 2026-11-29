@@ -1,0 +1,309 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Benchmark Analysis Workflow",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Nicola-Ibrahim/AAD_LLM.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "1ce5ad54d275f8160dc16ee3384fa3c2d0c9e145"
+    },
+    "output": ".archify/workflows-aad-llm-20261031-145857/analysis-archify.html"
+  },
+  "lanes": [
+    {
+      "id": "notebook",
+      "label": "Notebook request"
+    },
+    {
+      "id": "application",
+      "label": "Analysis application"
+    },
+    {
+      "id": "data",
+      "label": "Analysis data snapshot"
+    },
+    {
+      "id": "domain",
+      "label": "Benchmark domain calculations"
+    },
+    {
+      "id": "presentation",
+      "label": "Notebook presentation"
+    },
+    {
+      "id": "storage",
+      "label": "Intermediate analysis cache"
+    }
+  ],
+  "mainPath": [
+    "notebook",
+    "usecase",
+    "loader",
+    "engine",
+    "calculated_results",
+    "figures"
+  ],
+  "nodes": [
+    {
+      "id": "notebook",
+      "lane": "notebook",
+      "col": 0,
+      "type": "frontend",
+      "label": "Analysis notebook",
+      "sublabel": "Selects one requested analysis",
+      "sources": [
+        {
+          "path": "notebooks/analysis/06_convergence_ecdf_and_ablations.ipynb",
+          "line": 79,
+          "end_line": 85
+        }
+      ]
+    },
+    {
+      "id": "usecase",
+      "lane": "application",
+      "col": 1,
+      "type": "backend",
+      "label": "Analysis use case",
+      "sublabel": "Analyze ECDF/convergence or another metric set",
+      "sources": [
+        {
+          "path": "src/benchmark/application/analysis/analyze_ecdf_and_convergence.py",
+          "line": 19,
+          "end_line": 52
+        },
+        {
+          "path": "src/benchmark/application/analysis/analyze_reliability.py",
+          "line": 17,
+          "end_line": 45
+        }
+      ]
+    },
+    {
+      "id": "loader",
+      "lane": "data",
+      "col": 2,
+      "type": "backend",
+      "label": "AnalysisDataLoader",
+      "sublabel": "filters + loads snapshots",
+      "sources": [
+        {
+          "path": "src/benchmark/application/analysis/data_loader.py",
+          "line": 83,
+          "end_line": 123
+        }
+      ]
+    },
+    {
+      "id": "synthesis_db",
+      "lane": "storage",
+      "col": 2,
+      "type": "database",
+      "label": "Synthesis read adapter",
+      "sublabel": "Current champions and completed experiment metadata",
+      "sources": [
+        {
+          "path": "src/benchmark/infra/storage/sqlite_repository.py",
+          "line": 12,
+          "end_line": 32
+        },
+        {
+          "path": "src/benchmark/infra/storage/champions_repository.py",
+          "line": 17,
+          "end_line": 38
+        }
+      ],
+      "yOffset": -40
+    },
+    {
+      "id": "ioh_traces",
+      "lane": "storage",
+      "col": 2,
+      "type": "database",
+      "label": "IOH trace reader",
+      "sublabel": "Loads recorded evaluation sequences",
+      "sources": [
+        {
+          "path": "src/benchmark/infra/io/trace_repository.py",
+          "line": 50,
+          "end_line": 75
+        },
+        {
+          "path": "src/benchmark/infra/io/trace_repository.py",
+          "line": 155,
+          "end_line": 170
+        }
+      ],
+      "yOffset": 40
+    },
+    {
+      "id": "engine",
+      "lane": "domain",
+      "col": 3,
+      "type": "backend",
+      "label": "Domain analysis engines",
+      "sublabel": "ECDF / convergence, reliability, performance",
+      "sources": [
+        {
+          "path": "src/benchmark/domain/services/ecdf.py",
+          "line": 45,
+          "end_line": 86
+        },
+        {
+          "path": "src/benchmark/domain/services/reliability.py",
+          "line": 13,
+          "end_line": 39
+        }
+      ]
+    },
+    {
+      "id": "calculated_results",
+      "lane": "domain",
+      "col": 4,
+      "type": "backend",
+      "label": "Typed analysis results",
+      "sublabel": "Arrays, tables, provenance, diagnostics",
+      "sources": [
+        {
+          "path": "src/benchmark/application/analysis/results.py",
+          "line": 1,
+          "end_line": 60
+        }
+      ]
+    },
+    {
+      "id": "cache",
+      "lane": "storage",
+      "col": 4,
+      "type": "database",
+      "label": "AnalysisResultsStore",
+      "sublabel": "Caches calculated arrays and tables only",
+      "sources": [
+        {
+          "path": "src/benchmark/infra/storage/analysis_results_store.py",
+          "line": 35,
+          "end_line": 69
+        }
+      ]
+    },
+    {
+      "id": "figures",
+      "lane": "presentation",
+      "col": 5,
+      "type": "frontend",
+      "label": "Notebook figures / exports",
+      "sublabel": "Plotly styling + optional PNG / CSV export",
+      "sources": [
+        {
+          "path": "notebooks/analysis/plotting/exporter.py",
+          "line": 34,
+          "end_line": 52
+        },
+        {
+          "path": "notebooks/analysis/plotting/exporter.py",
+          "line": 54,
+          "end_line": 97
+        },
+        {
+          "path": "notebooks/analysis/06_convergence_ecdf_and_ablations.ipynb",
+          "line": 195,
+          "end_line": 205
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "request_analysis",
+      "from": "notebook",
+      "to": "usecase",
+      "label": "request selected metrics",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "load_snapshot",
+      "from": "usecase",
+      "to": "loader",
+      "label": "load one analysis snapshot",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "load_synthesis",
+      "from": "loader",
+      "to": "synthesis_db",
+      "label": "read metadata + validate champions",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "load_traces",
+      "from": "loader",
+      "to": "ioh_traces",
+      "label": "read terminal results / trajectories",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "calculate_metrics",
+      "from": "loader",
+      "to": "engine",
+      "label": "provide analysis data",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "return_calculations",
+      "from": "engine",
+      "to": "calculated_results",
+      "label": "return calculated arrays / tables",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "cache_statistics",
+      "from": "calculated_results",
+      "to": "cache",
+      "label": "optional intermediate-statistics cache",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "build_figures",
+      "from": "calculated_results",
+      "to": "figures",
+      "label": "build and export figures separately",
+      "variant": "emphasis",
+      "role": "main"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Separate responsibilities",
+      "items": [
+        "Application use cases load only the inputs required for their requested analysis; domain engines calculate the statistics.",
+        "Notebook plotting formats already-calculated results and owns image export."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Analysis cache",
+      "items": [
+        "AnalysisResultsStore serializes calculated arrays and tables. It does not cache Plotly figures or PNG images."
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Eligibility",
+      "items": [
+        "The loader uses current champion/provenance checks and keeps trace availability distinct from terminal outcomes."
+      ]
+    }
+  ]
+}

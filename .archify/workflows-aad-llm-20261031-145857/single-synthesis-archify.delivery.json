@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "066b515a-000d-41a0-a830-5f83f54f81e3",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/workflows-aad-llm-20261031-145857/single-synthesis-candidate.json",
+  "output": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/workflows-aad-llm-20261031-145857/single-synthesis-archify.html",
+  "specification": {
+    "sha256": "173966da6a7c58d67e8ee14c4a8187ea46ac063062e9876a771f5150d84bf039",
+    "bytes": 7844
+  },
+  "artifact": {
+    "sha256": "72e34072077f4be81f13134668debd660332c155de883640c0c8e0d439fd9746",
+    "bytes": 850352
+  }
+}

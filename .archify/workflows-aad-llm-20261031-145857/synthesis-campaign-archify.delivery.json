@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "41e02c87-0d6a-47fc-af1f-d0ef7bcb50ce",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/workflows-aad-llm-20261031-145857/synthesis-campaign-candidate.json",
+  "output": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/workflows-aad-llm-20261031-145857/synthesis-campaign-archify.html",
+  "specification": {
+    "sha256": "8f40cc1b703415dc3e635e62b57f97b5c5284373ed3fe577591854b2fcec2fda",
+    "bytes": 7321
+  },
+  "artifact": {
+    "sha256": "f484aa153360c5964d4bfa22d6b2b9a6e2d83db33364fa39846be232cd284015",
+    "bytes": 847313
+  }
+}

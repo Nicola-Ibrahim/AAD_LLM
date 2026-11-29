@@ -1,0 +1,322 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Benchmark Trial Workflow",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Nicola-Ibrahim/AAD_LLM.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "1ce5ad54d275f8160dc16ee3384fa3c2d0c9e145"
+    },
+    "output": ".archify/workflows-aad-llm-20261031-145857/benchmarking-archify.html"
+  },
+  "lanes": [
+    {
+      "id": "notebook",
+      "label": "Notebook request"
+    },
+    {
+      "id": "application",
+      "label": "Benchmark application"
+    },
+    {
+      "id": "task_selection",
+      "label": "Candidate and condition selection"
+    },
+    {
+      "id": "execution",
+      "label": "Trial execution adapters"
+    },
+    {
+      "id": "problem",
+      "label": "Problem and solver"
+    },
+    {
+      "id": "storage",
+      "label": "Benchmark artifacts"
+    }
+  ],
+  "mainPath": [
+    "notebook",
+    "coordinator",
+    "workload",
+    "trial_runner",
+    "champion_solver",
+    "bbob"
+  ],
+  "nodes": [
+    {
+      "id": "notebook",
+      "lane": "notebook",
+      "col": 0,
+      "type": "frontend",
+      "label": "Benchmark notebook",
+      "sublabel": "Calls run_benchmarks(...)",
+      "sources": [
+        {
+          "path": "notebooks/03_benchmark.ipynb",
+          "line": 1
+        }
+      ]
+    },
+    {
+      "id": "coordinator",
+      "lane": "application",
+      "col": 1,
+      "type": "backend",
+      "label": "BenchmarkCoordinator",
+      "sublabel": "Builds settings; runs selected workflow",
+      "sources": [
+        {
+          "path": "src/benchmark/application/trials/coordinator.py",
+          "line": 119,
+          "end_line": 175
+        },
+        {
+          "path": "src/benchmark/application/trials/coordinator.py",
+          "line": 216,
+          "end_line": 260
+        }
+      ]
+    },
+    {
+      "id": "workload",
+      "lane": "task_selection",
+      "col": 2,
+      "type": "backend",
+      "label": "BenchmarkWorkload",
+      "sublabel": "selects candidates + checks status",
+      "sources": [
+        {
+          "path": "src/benchmark/application/trials/workload.py",
+          "line": 20,
+          "end_line": 35
+        },
+        {
+          "path": "src/benchmark/application/trials/workload.py",
+          "line": 180,
+          "end_line": 234
+        }
+      ]
+    },
+    {
+      "id": "trial_runner",
+      "lane": "execution",
+      "col": 3,
+      "type": "backend",
+      "label": "BenchmarkTrialRunner",
+      "sublabel": "Resumes or executes independent trials",
+      "sources": [
+        {
+          "path": "src/benchmark/application/trials/runner.py",
+          "line": 41,
+          "end_line": 58
+        },
+        {
+          "path": "src/benchmark/application/trials/runner.py",
+          "line": 60,
+          "end_line": 110
+        }
+      ]
+    },
+    {
+      "id": "champion_solver",
+      "lane": "problem",
+      "col": 4,
+      "type": "cloud",
+      "label": "Generated champion",
+      "sublabel": "Fixed selected code; executed per trial",
+      "sources": [
+        {
+          "path": "src/benchmark/application/trials/runner.py",
+          "line": 296,
+          "end_line": 334
+        }
+      ],
+      "yOffset": -40
+    },
+    {
+      "id": "baseline_solver",
+      "lane": "problem",
+      "col": 4,
+      "type": "cloud",
+      "label": "Classical baseline",
+      "sublabel": "CMA-ES, DE, or PSO runner",
+      "sources": [
+        {
+          "path": "src/benchmark/application/trials/runner.py",
+          "line": 397,
+          "end_line": 425
+        },
+        {
+          "path": "src/benchmark/infra/solvers/baselines.py",
+          "line": 18,
+          "end_line": 38
+        }
+      ],
+      "yOffset": 40
+    },
+    {
+      "id": "bbob",
+      "lane": "problem",
+      "col": 5,
+      "type": "cloud",
+      "label": "BBOB / IOH problem",
+      "sublabel": "Fresh condition problem for each trial",
+      "sources": [
+        {
+          "path": "src/shared/infra/problems/factory.py",
+          "line": 9,
+          "end_line": 26
+        },
+        {
+          "path": "src/benchmark/application/trials/runner.py",
+          "line": 44,
+          "end_line": 58
+        }
+      ]
+    },
+    {
+      "id": "traces",
+      "lane": "storage",
+      "col": 5,
+      "type": "database",
+      "label": "IOH traces + provenance",
+      "sublabel": "Terminal outcomes and convergence traces",
+      "sources": [
+        {
+          "path": "src/benchmark/infra/io/trace_repository.py",
+          "line": 50,
+          "end_line": 63
+        },
+        {
+          "path": "src/benchmark/infra/io/trace_repository.py",
+          "line": 307,
+          "end_line": 320
+        }
+      ]
+    },
+    {
+      "id": "synthesis_read",
+      "lane": "storage",
+      "col": 2,
+      "type": "database",
+      "label": "Read-only synthesis data",
+      "sublabel": "Candidate code + condition projection",
+      "sources": [
+        {
+          "path": "src/benchmark/infra/storage/sqlite_repository.py",
+          "line": 12,
+          "end_line": 32
+        },
+        {
+          "path": "src/benchmark/infra/storage/champions_repository.py",
+          "line": 17,
+          "end_line": 38
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "start_benchmark",
+      "from": "notebook",
+      "to": "coordinator",
+      "label": "request benchmark workflow",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "discover_tasks",
+      "from": "coordinator",
+      "to": "workload",
+      "label": "discover current candidates",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "read_champions",
+      "from": "synthesis_read",
+      "to": "workload",
+      "label": "provide champion + condition data",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "run_eligible_trials",
+      "from": "workload",
+      "to": "trial_runner",
+      "label": "execute missing or selected tasks",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "champion_path",
+      "from": "trial_runner",
+      "to": "champion_solver",
+      "label": "load and run champion code",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "baseline_path",
+      "from": "trial_runner",
+      "to": "baseline_solver",
+      "label": "run configured baseline",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "champion_problem",
+      "from": "champion_solver",
+      "to": "bbob",
+      "label": "evaluate on trial problem",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "baseline_problem",
+      "from": "baseline_solver",
+      "to": "bbob",
+      "label": "evaluate on trial problem",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "record_trials",
+      "from": "trial_runner",
+      "to": "traces",
+      "label": "write IOH logs + provenance",
+      "variant": "default",
+      "role": "main"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Benchmark owns evaluation",
+      "items": [
+        "The workload contains observed synthesis conditions and selected champions; the coordinator executes benchmark tasks, not synthesis campaigns.",
+        "Generated algorithms and general-purpose baselines follow separate solver paths."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Trials and resumption",
+      "items": [
+        "Condition status distinguishes cached, partial, resumable, stale, and missing-code results.",
+        "IOH traces and provenance are written by benchmark storage adapters."
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Read-only synthesis integration",
+      "items": [
+        "Benchmark reads synthesis records and candidate code through its adapters; it does not write synthesis experiment state."
+      ]
+    }
+  ]
+}

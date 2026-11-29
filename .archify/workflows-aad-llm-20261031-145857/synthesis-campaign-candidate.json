@@ -1,0 +1,313 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Synthesis Campaign Workflow",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Nicola-Ibrahim/AAD_LLM.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "1ce5ad54d275f8160dc16ee3384fa3c2d0c9e145"
+    },
+    "output": ".archify/workflows-aad-llm-20261031-145857/synthesis-campaign-archify.html"
+  },
+  "lanes": [
+    {
+      "id": "storage",
+      "label": "Synthesis persistence"
+    },
+    {
+      "id": "researcher",
+      "label": "Notebook entry"
+    },
+    {
+      "id": "application",
+      "label": "Evolution application"
+    },
+    {
+      "id": "workers",
+      "label": "Worker processes"
+    },
+    {
+      "id": "engine",
+      "label": "LLaMEA runtime"
+    }
+  ],
+  "mainPath": [
+    "notebook",
+    "campaign_scope",
+    "campaign",
+    "planner",
+    "pool",
+    "worker",
+    "llamea"
+  ],
+  "nodes": [
+    {
+      "id": "notebook",
+      "lane": "researcher",
+      "col": 0,
+      "type": "frontend",
+      "label": "Synthesis notebook",
+      "sublabel": "run(...) ",
+      "sources": [
+        {
+          "path": "notebooks/02_synthesis.ipynb",
+          "line": 91
+        }
+      ]
+    },
+    {
+      "id": "campaign_scope",
+      "lane": "application",
+      "col": 1,
+      "type": "backend",
+      "label": "Dishka campaign scope",
+      "sublabel": "injected instance",
+      "sources": [
+        {
+          "path": "src/evolution/infra/di.py",
+          "line": 102,
+          "end_line": 121
+        },
+        {
+          "path": "src/shared/infra/di.py",
+          "line": 35,
+          "end_line": 52
+        }
+      ]
+    },
+    {
+      "id": "campaign",
+      "lane": "application",
+      "col": 2,
+      "type": "backend",
+      "label": "SynthesisCampaign.run",
+      "sublabel": "plans + collects",
+      "sources": [
+        {
+          "path": "src/evolution/application/campaign/service.py",
+          "line": 23,
+          "end_line": 44
+        },
+        {
+          "path": "src/evolution/application/campaign/service.py",
+          "line": 93,
+          "end_line": 127
+        }
+      ]
+    },
+    {
+      "id": "planner",
+      "lane": "application",
+      "col": 3,
+      "type": "backend",
+      "label": "CampaignPlanner",
+      "sublabel": "eligibility + state",
+      "sources": [
+        {
+          "path": "src/evolution/application/campaign/planner.py",
+          "line": 17,
+          "end_line": 40
+        },
+        {
+          "path": "src/evolution/application/campaign/planner.py",
+          "line": 54,
+          "end_line": 100
+        },
+        {
+          "path": "src/evolution/application/campaign/planner.py",
+          "line": 212,
+          "end_line": 240
+        }
+      ]
+    },
+    {
+      "id": "pool",
+      "lane": "workers",
+      "col": 4,
+      "type": "cloud",
+      "label": "ProcessWorkerPool",
+      "sublabel": "process pool",
+      "sources": [
+        {
+          "path": "src/evolution/infra/concurrency/process_worker_pool.py",
+          "line": 22,
+          "end_line": 35
+        },
+        {
+          "path": "src/evolution/infra/concurrency/worker.py",
+          "line": 10,
+          "end_line": 28
+        }
+      ]
+    },
+    {
+      "id": "worker",
+      "lane": "workers",
+      "col": 5,
+      "type": "cloud",
+      "label": "Worker-local Synthesis",
+      "sublabel": "one experiment",
+      "sources": [
+        {
+          "path": "src/evolution/infra/concurrency/worker.py",
+          "line": 10,
+          "end_line": 28
+        },
+        {
+          "path": "src/evolution/infra/di.py",
+          "line": 143,
+          "end_line": 158
+        },
+        {
+          "path": "src/evolution/application/synthesis/service.py",
+          "line": 123,
+          "end_line": 150
+        }
+      ]
+    },
+    {
+      "id": "llamea",
+      "lane": "engine",
+      "col": 5,
+      "type": "cloud",
+      "label": "LLaMEA session",
+      "sublabel": "LLaMEA loop",
+      "sources": [
+        {
+          "path": "src/evolution/infra/engines/llamea/runner.py",
+          "line": 364,
+          "end_line": 389
+        },
+        {
+          "path": "src/evolution/infra/engines/llamea/evaluator.py",
+          "line": 81,
+          "end_line": 105
+        }
+      ]
+    },
+    {
+      "id": "synthesis_db",
+      "lane": "storage",
+      "col": 3,
+      "type": "database",
+      "label": "Synthesis repository",
+      "sublabel": "experiments + code",
+      "sources": [
+        {
+          "path": "src/evolution/infra/storage/synthesis/repository.py",
+          "line": 53,
+          "end_line": 76
+        },
+        {
+          "path": "src/evolution/infra/storage/synthesis/repository.py",
+          "line": 145,
+          "end_line": 166
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "invoke",
+      "from": "notebook",
+      "to": "campaign_scope",
+      "label": "request campaign",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "resolve",
+      "from": "campaign_scope",
+      "to": "campaign",
+      "label": "constructor injection",
+      "variant": "default",
+      "role": "main",
+      "toSide": "top"
+    },
+    {
+      "id": "plan",
+      "from": "campaign",
+      "to": "planner",
+      "label": "build matrix tasks",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "dispatch",
+      "from": "planner",
+      "to": "pool",
+      "label": "dispatch eligible tasks",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "start_worker",
+      "from": "pool",
+      "to": "worker",
+      "label": "one process task",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "run_session",
+      "from": "worker",
+      "to": "llamea",
+      "label": "execute synthesis loop",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "state_read",
+      "from": "planner",
+      "to": "synthesis_db",
+      "label": "read / register experiment records",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "iteration_write",
+      "from": "llamea",
+      "to": "synthesis_db",
+      "label": "persist candidate iterations",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "collect_results",
+      "from": "pool",
+      "to": "campaign",
+      "label": "collect worker results",
+      "variant": "default",
+      "role": "return",
+      "route": "return-left"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Campaign owns orchestration",
+      "items": [
+        "Planner decides skip, resume, recovery, and fresh task scheduling from requested conditions and stored experiment state.",
+        "Worker count is configured by the Evolution provider; the campaign does not run one session inline."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "One process task",
+      "items": [
+        "The module-level worker resolves Synthesis inside that worker process and runs one prepared experiment task."
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Persistence boundary",
+      "items": [
+        "Planner reads and creates experiment records; the LLaMEA evaluator stores iterations and generated code."
+      ]
+    }
+  ]
+}

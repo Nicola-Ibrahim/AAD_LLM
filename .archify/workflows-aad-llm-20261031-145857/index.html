@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AAD_LLM system maps</title>
+  <style>
+    :root { color-scheme: light; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background: #f4f0ff; color: #1f2937; }
+    body { margin: 0; padding: clamp(24px, 5vw, 72px); }
+    main { max-width: 1040px; margin: auto; }
+    h1 { margin: 0 0 10px; color: #312e81; font-size: clamp(2rem, 4vw, 3.2rem); }
+    p { color: #4b5563; line-height: 1.6; max-width: 70ch; }
+    .key { display: flex; flex-wrap: wrap; gap: 12px; margin: 28px 0; }
+    .key span { padding: 8px 12px; border-radius: 8px; font-size: .9rem; }
+    .app { background: #dbeafe; border: 1px solid #2563eb; color: #172554; }
+    .infra { background: #fef3c7; border: 1px solid #d97706; color: #78350f; }
+    .persist { background: #e0e7ff; border: 1px solid #4f46e5; color: #312e81; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 16px; }
+    a.card { display: block; padding: 20px; border-radius: 14px; background: #fff; border: 1px solid #ddd6fe; color: inherit; text-decoration: none; box-shadow: 0 8px 24px #312e8110; transition: transform .15s, box-shadow .15s; }
+    a.card:hover { transform: translateY(-2px); box-shadow: 0 12px 28px #312e8122; }
+    a.card strong { display: block; color: #312e81; font-size: 1.1rem; margin-bottom: 7px; }
+    a.card small { color: #4b5563; line-height: 1.5; }
+    footer { margin-top: 28px; font-size: .85rem; color: #6b7280; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>AAD_LLM system maps</h1>
+    <p>Focused views of the repository’s workflows, database schema and trial states. Each map links to source files and omits unrelated flows so its subject is easier to follow.</p>
+    <div class="key" aria-label="Color key">
+      <span class="app">Application and domain</span>
+      <span class="infra">Execution and external adapters</span>
+      <span class="persist">Composition and persistence</span>
+    </div>
+    <section class="grid" aria-label="Workflow diagrams">
+      <a class="card" href="synthesis-campaign.html"><strong>Synthesis campaign</strong><small>Plans the configured matrix, checks stored campaign state, dispatches process workers, and collects results.</small></a>
+      <a class="card" href="single-synthesis.html"><strong>Single synthesis</strong><small>Creates one optimization problem and follows LLaMEA generation through candidate execution, scoring, and persistence.</small></a>
+      <a class="card" href="benchmarking.html"><strong>Benchmarking</strong><small>Discovers candidates and observed conditions, resumes eligible trials, runs champion or baseline solvers, and writes traces.</small></a>
+      <a class="card" href="analysis.html"><strong>Analysis</strong><small>Loads a detached snapshot, calculates metrics, optionally caches intermediate statistics, then leaves plotting and export to notebooks.</small></a>
+      <a class="card" href="dependency-injection.html"><strong>Dependency injection</strong><small>Shows how shared and context providers compose the ready-to-use workflow services and manage their lifetime.</small></a>
+
+      <a class="card" href="../data-lifecycle-aad-llm-20261031-204049/sqlite-synthesis-schema.html"><strong>SQLite synthesis schema</strong><small>The three declared ORM tables and their keys. Benchmark traces and provenance remain filesystem artifacts.</small></a>
+      <a class="card" href="../data-lifecycle-aad-llm-20261031-204049/benchmark-condition-lifecycle.html"><strong>Benchmark condition readiness</strong><small>How conditions are checked for cache reuse, missing code, invalid artifacts, partial resumption or a fresh run.</small></a>
+      <a class="card" href="../data-lifecycle-aad-llm-20261031-204049/benchmark-trial-lifecycle.html"><strong>Benchmark trial execution</strong><small>How scheduled trials run, record candidate failures, loop over identities and persist the condition.</small></a>
+    </section>
+    <footer>Generated from source evidence at the repository revision recorded in each diagram.</footer>
+  </main>
+</body>
+</html>

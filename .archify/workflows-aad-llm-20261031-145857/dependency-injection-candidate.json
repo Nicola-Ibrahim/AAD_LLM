@@ -1,0 +1,258 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Dependency Injection and Resource Scope",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Nicola-Ibrahim/AAD_LLM.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "1ce5ad54d275f8160dc16ee3384fa3c2d0c9e145"
+    },
+    "output": ".archify/workflows-aad-llm-20261031-145857/dependency-injection-archify.html"
+  },
+  "lanes": [
+    {
+      "id": "host",
+      "label": "Notebook / job host"
+    },
+    {
+      "id": "container",
+      "label": "Shared composition"
+    },
+    {
+      "id": "evolution",
+      "label": "Evolution provider"
+    },
+    {
+      "id": "benchmark",
+      "label": "Benchmark provider"
+    },
+    {
+      "id": "services",
+      "label": "Resolved workflows"
+    },
+    {
+      "id": "lifecycle",
+      "label": "Resource lifetime"
+    }
+  ],
+  "mainPath": [
+    "notebook",
+    "scope",
+    "shared_provider",
+    "evolution_provider",
+    "usecase",
+    "resources"
+  ],
+  "nodes": [
+    {
+      "id": "notebook",
+      "lane": "host",
+      "col": 0,
+      "type": "frontend",
+      "label": "Notebook / job host",
+      "sublabel": "Starts a workflow scope",
+      "sources": [
+        {
+          "path": "src/shared/infra/di.py",
+          "line": 35,
+          "end_line": 52
+        }
+      ]
+    },
+    {
+      "id": "scope",
+      "lane": "container",
+      "col": 1,
+      "type": "backend",
+      "label": "container_scope",
+      "sublabel": "Builds app container + request scope",
+      "sources": [
+        {
+          "path": "src/shared/infra/di.py",
+          "line": 35,
+          "end_line": 52
+        }
+      ]
+    },
+    {
+      "id": "shared_provider",
+      "lane": "container",
+      "col": 2,
+      "type": "backend",
+      "label": "SharedProvider",
+      "sublabel": "Binds DB/session factory + BBOB factory",
+      "sources": [
+        {
+          "path": "src/shared/infra/di.py",
+          "line": 16,
+          "end_line": 32
+        }
+      ]
+    },
+    {
+      "id": "evolution_provider",
+      "lane": "evolution",
+      "col": 3,
+      "type": "backend",
+      "label": "EvolutionProvider",
+      "sublabel": "Binds campaign, Synthesis, LLaMEA, worker pool",
+      "sources": [
+        {
+          "path": "src/evolution/infra/di.py",
+          "line": 37,
+          "end_line": 121
+        }
+      ]
+    },
+    {
+      "id": "benchmark_provider",
+      "lane": "benchmark",
+      "col": 3,
+      "type": "backend",
+      "label": "BenchmarkProvider",
+      "sublabel": "Binds benchmark and analysis use cases",
+      "sources": [
+        {
+          "path": "src/benchmark/infra/di.py",
+          "line": 39,
+          "end_line": 65
+        },
+        {
+          "path": "src/benchmark/infra/di.py",
+          "line": 109,
+          "end_line": 142
+        }
+      ]
+    },
+    {
+      "id": "usecase",
+      "lane": "services",
+      "col": 4,
+      "type": "backend",
+      "label": "Application use case",
+      "sublabel": "Notebook resolves ready service from Dishka",
+      "sources": [
+        {
+          "path": "src/evolution/infra/di.py",
+          "line": 69,
+          "end_line": 121
+        },
+        {
+          "path": "src/benchmark/infra/di.py",
+          "line": 43,
+          "end_line": 50
+        },
+        {
+          "path": "src/benchmark/infra/di.py",
+          "line": 126,
+          "end_line": 142
+        }
+      ]
+    },
+    {
+      "id": "resources",
+      "lane": "lifecycle",
+      "col": 5,
+      "type": "backend",
+      "label": "Scope closes resources",
+      "sublabel": "Disposes DB and LLM clients at owner lifetime",
+      "sources": [
+        {
+          "path": "src/shared/infra/di.py",
+          "line": 21,
+          "end_line": 52
+        },
+        {
+          "path": "src/evolution/infra/di.py",
+          "line": 44,
+          "end_line": 53
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "open_scope",
+      "from": "notebook",
+      "to": "scope",
+      "label": "open workflow lifetime",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "register_shared",
+      "from": "scope",
+      "to": "shared_provider",
+      "label": "register shared bindings",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "register_evolution",
+      "from": "shared_provider",
+      "to": "evolution_provider",
+      "label": "compose synthesis context",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "register_benchmark",
+      "from": "shared_provider",
+      "to": "benchmark_provider",
+      "label": "compose benchmark context",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "resolve_service",
+      "from": "evolution_provider",
+      "to": "usecase",
+      "label": "constructor injection",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "resolve_analysis",
+      "from": "benchmark_provider",
+      "to": "usecase",
+      "label": "constructor injection",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "close_scope",
+      "from": "usecase",
+      "to": "resources",
+      "label": "close on scope exit",
+      "variant": "default",
+      "role": "return"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Host owns lifecycle",
+      "items": [
+        "Notebook/job setup opens and closes a workflow scope; application services do not create their own containers."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Providers own construction",
+      "items": [
+        "SharedProvider supplies cross-context resources. EvolutionProvider and BenchmarkProvider wire their own workflows and adapters."
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Services stay usable directly",
+      "items": [
+        "Dishka constructor-injects collaborators. A future API host can own the same scope lifecycle without changing use-case APIs."
+      ]
+    }
+  ]
+}

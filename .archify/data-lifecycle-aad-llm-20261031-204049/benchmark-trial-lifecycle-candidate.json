@@ -1,0 +1,239 @@
+{
+  "schema_version": 3,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "Benchmark Trial Execution Lifecycle",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Nicola-Ibrahim/AAD_LLM.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "1ce5ad54d275f8160dc16ee3384fa3c2d0c9e145"
+    },
+    "output": ".archify/data-lifecycle-aad-llm-20261031-204049/benchmark-trial-lifecycle-archify.html"
+  },
+  "mainPath": [
+    "identity_ready",
+    "execute_trial",
+    "record_outcome",
+    "more_trials",
+    "condition_saved"
+  ],
+  "states": [
+    {
+      "id": "identity_ready",
+      "label": "Trial ready",
+      "sublabel": "instance + seed",
+      "type": "start",
+      "tag": "scheduled",
+      "sources": [
+        {
+          "path": "src/benchmark/domain/trial_schedule.py",
+          "line": 9,
+          "end_line": 31
+        },
+        {
+          "path": "src/benchmark/application/trials/runner.py",
+          "line": 142,
+          "end_line": 165
+        }
+      ],
+      "step": "01"
+    },
+    {
+      "id": "execute_trial",
+      "label": "Run trial",
+      "sublabel": "BBOB + champion / baseline",
+      "type": "active",
+      "tag": "optimizer call",
+      "sources": [
+        {
+          "path": "src/benchmark/application/trials/runner.py",
+          "line": 166,
+          "end_line": 197
+        },
+        {
+          "path": "src/benchmark/application/trials/runner.py",
+          "line": 296,
+          "end_line": 357
+        }
+      ],
+      "step": "02"
+    },
+    {
+      "id": "record_outcome",
+      "label": "Record outcome",
+      "sublabel": "gap + runtime + evaluations",
+      "type": "active",
+      "tag": "including failures",
+      "sources": [
+        {
+          "path": "src/benchmark/application/trials/runner.py",
+          "line": 184,
+          "end_line": 237
+        },
+        {
+          "path": "src/benchmark/application/trials/models.py",
+          "line": 21,
+          "end_line": 59
+        }
+      ],
+      "step": "03"
+    },
+    {
+      "id": "more_trials",
+      "label": "More trials?",
+      "sublabel": "configured schedule",
+      "type": "decision",
+      "tag": "loop",
+      "sources": [
+        {
+          "path": "src/benchmark/application/trials/runner.py",
+          "line": 142,
+          "end_line": 149
+        }
+      ],
+      "step": "04"
+    },
+    {
+      "id": "condition_saved",
+      "label": "Save condition",
+      "sublabel": "IOH traces + provenance",
+      "type": "success",
+      "tag": "after trial loop",
+      "sources": [
+        {
+          "path": "src/benchmark/application/trials/runner.py",
+          "line": 239,
+          "end_line": 282
+        },
+        {
+          "path": "src/benchmark/infra/io/trace_repository.py",
+          "line": 401,
+          "end_line": 438
+        },
+        {
+          "path": "src/benchmark/infra/io/trace_repository.py",
+          "line": 447,
+          "end_line": 455
+        }
+      ],
+      "step": "05"
+    },
+    {
+      "id": "candidate_failed",
+      "label": "Candidate failed",
+      "sublabel": "infinite gap is recorded",
+      "type": "failure",
+      "tag": "timeout / runtime / non-finite",
+      "sources": [
+        {
+          "path": "src/benchmark/application/trials/runner.py",
+          "line": 172,
+          "end_line": 193
+        }
+      ]
+    },
+    {
+      "id": "workflow_error",
+      "label": "Workflow error",
+      "sublabel": "trusted or storage error",
+      "type": "failure",
+      "tag": "Result.failure",
+      "sources": [
+        {
+          "path": "src/benchmark/application/trials/runner.py",
+          "line": 182,
+          "end_line": 183
+        },
+        {
+          "path": "src/benchmark/application/trials/coordinator.py",
+          "line": 303,
+          "end_line": 304
+        }
+      ]
+    }
+  ],
+  "transitions": [
+    {
+      "id": "ready-run",
+      "from": "identity_ready",
+      "to": "execute_trial",
+      "label": "run"
+    },
+    {
+      "id": "run-record",
+      "from": "execute_trial",
+      "to": "record_outcome",
+      "label": "valid"
+    },
+    {
+      "id": "run-failed",
+      "from": "execute_trial",
+      "to": "candidate_failed",
+      "label": "candidate error",
+      "variant": "security"
+    },
+    {
+      "id": "failed-record",
+      "from": "candidate_failed",
+      "to": "record_outcome",
+      "label": "record inf"
+    },
+    {
+      "id": "record-more",
+      "from": "record_outcome",
+      "to": "more_trials",
+      "label": "recorded"
+    },
+    {
+      "id": "more-run",
+      "from": "more_trials",
+      "to": "execute_trial",
+      "label": "yes: next missing identity"
+    },
+    {
+      "id": "more-save",
+      "from": "more_trials",
+      "to": "condition_saved",
+      "label": "no: schedule done"
+    },
+    {
+      "id": "run-workflow-error",
+      "from": "execute_trial",
+      "to": "workflow_error",
+      "label": "trusted / IO error",
+      "variant": "security"
+    },
+    {
+      "id": "save-workflow-error",
+      "from": "condition_saved",
+      "to": "workflow_error",
+      "label": "write error",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "violet",
+      "title": "Trial identity and resumption",
+      "items": [
+        "A trial is the exact (BBOB instance ID, seed) pair.",
+        "The condition preflight diagram covers cache/status checks. Here, already recorded compatible identities are skipped; only missing identities execute.",
+        "Selected reruns require a complete compatible champion condition."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Outcome and persistence",
+      "items": [
+        "Each executed trial seeds RNGs, creates a BBOB problem, attaches IOH logging and applies the configured evaluation budget.",
+        "Champion returned points are validated and scored against the clean objective.",
+        "Timeouts, candidate runtime exceptions and non-finite objectives are stored as failed outcomes with infinite gap; the condition continues.",
+        "Storage, artifact and trusted problem-evaluation errors propagate to the application boundary as Result.failure.",
+        "IOH trace logs are closed/merged; provenance.json is written after the scheduled loop completes."
+      ]
+    }
+  ]
+}

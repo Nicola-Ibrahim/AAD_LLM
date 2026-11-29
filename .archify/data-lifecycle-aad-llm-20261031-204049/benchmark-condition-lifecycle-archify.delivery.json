@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "debc5260-346d-4d25-b6a0-117e37f022ff",
+  "status": "current",
+  "command": "deliver",
+  "type": "lifecycle",
+  "input": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/data-lifecycle-aad-llm-20261031-204049/benchmark-condition-lifecycle-candidate.json",
+  "output": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/data-lifecycle-aad-llm-20261031-204049/benchmark-condition-lifecycle-archify.html",
+  "specification": {
+    "sha256": "05ffd598f585fde5c0bf071e01b8c444963ec9ceddeef4588ff738b3015b3970",
+    "bytes": 5195
+  },
+  "artifact": {
+    "sha256": "b7fbad0fd373aa9f38204d285228d6e4ea0a85fcb9b0c2245994d12af1ef5656",
+    "bytes": 843147
+  }
+}

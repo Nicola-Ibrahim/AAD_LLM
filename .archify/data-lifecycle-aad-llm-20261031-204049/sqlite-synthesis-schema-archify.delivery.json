@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "ee80cba3-3ebf-4676-b600-a618ea3f862a",
+  "status": "current",
+  "command": "deliver",
+  "type": "erd",
+  "input": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/data-lifecycle-aad-llm-20261031-204049/sqlite-synthesis-schema-candidate.json",
+  "output": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/data-lifecycle-aad-llm-20261031-204049/sqlite-synthesis-schema-archify.html",
+  "specification": {
+    "sha256": "a82d056d28bef3e79e5bb666973ca155178d383edd3faa6da36c1ba1f0b5ba1b",
+    "bytes": 6602
+  },
+  "artifact": {
+    "sha256": "32baaaa3d5a0c4c3e468699a962c4381722babe94a513926ce2448a86f64f6d0",
+    "bytes": 857940
+  }
+}

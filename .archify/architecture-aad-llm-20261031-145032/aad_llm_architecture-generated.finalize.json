@@ -1,0 +1,815 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "finalize",
+  "status": "fail",
+  "type": "architecture",
+  "quality": "showcase",
+  "startedAt": "2026-10-31T13:52:14.574Z",
+  "specification": {
+    "path": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/candidate.json",
+    "sha256": "2b54ef9203f601369c8849f7533cbfe5f3e1eb53fa87521b9c16a1bf5f193346",
+    "bytes": 11714
+  },
+  "artifact": {
+    "path": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.html",
+    "sha256": "d136cda0b5c0423724523fde28c1a0a711b76f6d49847080089280329d3bf389",
+    "bytes": 889769
+  },
+  "stages": {
+    "validate": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": null,
+      "execution": "embedded-in-deliver",
+      "command": [
+        "/opt/homebrew/Cellar/node/26.7.0/bin/node",
+        "/Users/nicolaibrahim/.agents/skills/archify/bin/archify.mjs",
+        "deliver",
+        "architecture",
+        "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/candidate.json",
+        "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.html",
+        "--quality",
+        "showcase",
+        "--repo-root",
+        "/Users/nicolaibrahim/Desktop/proj/AAD_LLM",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": true,
+        "command": "validate",
+        "specification": {
+          "sha256": "2b54ef9203f601369c8849f7533cbfe5f3e1eb53fa87521b9c16a1bf5f193346",
+          "bytes": 11714
+        },
+        "validation": {
+          "checksPassed": 9,
+          "checkCount": 9,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        }
+      }
+    },
+    "deliver": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 593,
+      "command": [
+        "/opt/homebrew/Cellar/node/26.7.0/bin/node",
+        "/Users/nicolaibrahim/.agents/skills/archify/bin/archify.mjs",
+        "deliver",
+        "architecture",
+        "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/candidate.json",
+        "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.html",
+        "--quality",
+        "showcase",
+        "--repo-root",
+        "/Users/nicolaibrahim/Desktop/proj/AAD_LLM",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "receiptId": "059becb4-3bda-401b-8643-98a4653efe8c",
+        "ok": true,
+        "command": "deliver",
+        "type": "architecture",
+        "input": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/candidate.json",
+        "output": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.html",
+        "specification": {
+          "sha256": "2b54ef9203f601369c8849f7533cbfe5f3e1eb53fa87521b9c16a1bf5f193346",
+          "bytes": 11714
+        },
+        "artifact": {
+          "sha256": "d136cda0b5c0423724523fde28c1a0a711b76f6d49847080089280329d3bf389",
+          "bytes": 889769
+        },
+        "validation": {
+          "checksPassed": 9,
+          "checkCount": 9,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        },
+        "evidence": {
+          "verified": true,
+          "repository": "https://github.com/Nicola-Ibrahim/AAD_LLM",
+          "revision": "1ce5ad54d275f8160dc16ee3384fa3c2d0c9e145",
+          "references": 38
+        },
+        "update": {
+          "status": "unavailable",
+          "installedVersion": null,
+          "availableVersion": null,
+          "releaseNotes": null,
+          "checkedAt": null,
+          "source": null,
+          "noticeRequired": false,
+          "noticeText": null,
+          "reason": "disabled"
+        }
+      }
+    },
+    "check": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 148,
+      "command": [
+        "/opt/homebrew/Cellar/node/26.7.0/bin/node",
+        "/Users/nicolaibrahim/.agents/skills/archify/bin/archify.mjs",
+        "check",
+        "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.html",
+        "--require-provenance"
+      ],
+      "receipt": {
+        "ok": true,
+        "file": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.html",
+        "artifact": {
+          "sha256": "d136cda0b5c0423724523fde28c1a0a711b76f6d49847080089280329d3bf389",
+          "bytes": 889769
+        },
+        "checks": [
+          {
+            "name": "single_svg",
+            "ok": true,
+            "details": [
+              "found 1 <svg> block(s)"
+            ]
+          },
+          {
+            "name": "finite_svg",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "orthogonal_arrows",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "label_route_clearance",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "relationship_crossings",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "relationship_corridors",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "container_border_runs",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "route_rhythm",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "legend_clearance",
+            "ok": true,
+            "details": []
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "profile": "showcase",
+          "status": "pass",
+          "summary": {
+            "errors": 0,
+            "warnings": 0
+          },
+          "metrics": {
+            "properCrossings": 0,
+            "resolvedCrossovers": 14,
+            "ambiguousCorridors": 0,
+            "arrowheadCollisions": 0,
+            "containerBorderRuns": 0,
+            "labelRouteClearanceIssues": 0,
+            "labelCanvasOverflowIssues": 0,
+            "minLabelRouteClearance": 5,
+            "desktopReadabilityIssues": 0,
+            "viewportHeightIssues": 0,
+            "minProjectedNodeTextPx": 6.0291734197730955,
+            "maxBends": 4,
+            "routesOverSuggestedBends": 9,
+            "maxStretch": 1.588,
+            "routesOverSuggestedStretch": 3,
+            "minSegmentPx": 17.5,
+            "minInteriorSegmentPx": 42,
+            "shortSegmentCount": 0,
+            "shortEndpointSegmentCount": 0,
+            "shortInteriorSegmentCount": 0,
+            "microSegmentCount": 0
+          },
+          "suggestedLimits": {
+            "bendsPerRelationship": 2,
+            "stretch": 1.35,
+            "segmentPx": 16,
+            "microSegmentPx": 8
+          },
+          "routeReview": {
+            "crossings": [
+              {
+                "left": {
+                  "id": "campaign-pool",
+                  "from": "campaign",
+                  "to": "worker_pool",
+                  "label": "dispatches experiment tasks",
+                  "collectionIndex": 5,
+                  "artifactIndex": 6
+                },
+                "right": {
+                  "id": "single-problem",
+                  "from": "single_synthesis",
+                  "to": "bbob_factory",
+                  "label": "creates objective problem",
+                  "collectionIndex": 11,
+                  "artifactIndex": 12
+                },
+                "point": [
+                  31,
+                  798
+                ]
+              },
+              {
+                "left": {
+                  "id": "single-problem",
+                  "from": "single_synthesis",
+                  "to": "bbob_factory",
+                  "label": "creates objective problem",
+                  "collectionIndex": 11,
+                  "artifactIndex": 12
+                },
+                "right": {
+                  "id": "single-write",
+                  "from": "single_synthesis",
+                  "to": "synthesis_repository",
+                  "label": "creates / records experiment",
+                  "collectionIndex": 12,
+                  "artifactIndex": 13
+                },
+                "point": [
+                  289,
+                  941
+                ],
+                "sharedNode": "single_synthesis"
+              },
+              {
+                "left": {
+                  "id": "single-problem",
+                  "from": "single_synthesis",
+                  "to": "bbob_factory",
+                  "label": "creates objective problem",
+                  "collectionIndex": 11,
+                  "artifactIndex": 12
+                },
+                "right": {
+                  "id": "campaign-write",
+                  "from": "llamea_engine",
+                  "to": "synthesis_repository",
+                  "label": "persists iterations / champion",
+                  "collectionIndex": 13,
+                  "artifactIndex": 14
+                },
+                "point": [
+                  290,
+                  941
+                ]
+              },
+              {
+                "left": {
+                  "id": "workload-read",
+                  "from": "benchmark_workload",
+                  "to": "benchmark_read_repository",
+                  "label": "reads candidates / conditions",
+                  "collectionIndex": 15,
+                  "artifactIndex": 16
+                },
+                "right": {
+                  "id": "benchmark-problem",
+                  "from": "benchmark_adapters",
+                  "to": "bbob_factory",
+                  "label": "creates per-trial problem",
+                  "collectionIndex": 17,
+                  "artifactIndex": 18
+                },
+                "point": [
+                  886,
+                  805
+                ]
+              },
+              {
+                "left": {
+                  "id": "workload-read",
+                  "from": "benchmark_workload",
+                  "to": "benchmark_read_repository",
+                  "label": "reads candidates / conditions",
+                  "collectionIndex": 15,
+                  "artifactIndex": 16
+                },
+                "right": {
+                  "id": "benchmark-executor",
+                  "from": "benchmark_adapters",
+                  "to": "candidate_executor",
+                  "label": "executes champion code",
+                  "collectionIndex": 18,
+                  "artifactIndex": 19
+                },
+                "point": [
+                  886,
+                  791
+                ]
+              },
+              {
+                "left": {
+                  "id": "workload-read",
+                  "from": "benchmark_workload",
+                  "to": "benchmark_read_repository",
+                  "label": "reads candidates / conditions",
+                  "collectionIndex": 15,
+                  "artifactIndex": 16
+                },
+                "right": {
+                  "id": "benchmark-traces",
+                  "from": "benchmark_adapters",
+                  "to": "trace_storage",
+                  "label": "writes IOH traces / provenance",
+                  "collectionIndex": 19,
+                  "artifactIndex": 20
+                },
+                "point": [
+                  886,
+                  819
+                ]
+              },
+              {
+                "left": {
+                  "id": "workload-read",
+                  "from": "benchmark_workload",
+                  "to": "benchmark_read_repository",
+                  "label": "reads candidates / conditions",
+                  "collectionIndex": 15,
+                  "artifactIndex": 16
+                },
+                "right": {
+                  "id": "analysis-traces",
+                  "from": "analysis_usecases",
+                  "to": "trace_storage",
+                  "label": "reads trace data",
+                  "collectionIndex": 22,
+                  "artifactIndex": 23
+                },
+                "point": [
+                  886,
+                  562
+                ]
+              },
+              {
+                "left": {
+                  "id": "benchmark-trials",
+                  "from": "benchmark_coordinator",
+                  "to": "benchmark_adapters",
+                  "label": "executes and resumes trials",
+                  "collectionIndex": 16,
+                  "artifactIndex": 17
+                },
+                "right": {
+                  "id": "analysis-traces",
+                  "from": "analysis_usecases",
+                  "to": "trace_storage",
+                  "label": "reads trace data",
+                  "collectionIndex": 22,
+                  "artifactIndex": 23
+                },
+                "point": [
+                  923,
+                  562
+                ]
+              },
+              {
+                "left": {
+                  "id": "benchmark-problem",
+                  "from": "benchmark_adapters",
+                  "to": "bbob_factory",
+                  "label": "creates per-trial problem",
+                  "collectionIndex": 17,
+                  "artifactIndex": 18
+                },
+                "right": {
+                  "id": "analysis-traces",
+                  "from": "analysis_usecases",
+                  "to": "trace_storage",
+                  "label": "reads trace data",
+                  "collectionIndex": 22,
+                  "artifactIndex": 23
+                },
+                "point": [
+                  862,
+                  805
+                ]
+              },
+              {
+                "left": {
+                  "id": "benchmark-executor",
+                  "from": "benchmark_adapters",
+                  "to": "candidate_executor",
+                  "label": "executes champion code",
+                  "collectionIndex": 18,
+                  "artifactIndex": 19
+                },
+                "right": {
+                  "id": "analysis-traces",
+                  "from": "analysis_usecases",
+                  "to": "trace_storage",
+                  "label": "reads trace data",
+                  "collectionIndex": 22,
+                  "artifactIndex": 23
+                },
+                "point": [
+                  862,
+                  791
+                ]
+              },
+              {
+                "left": {
+                  "id": "benchmark-traces",
+                  "from": "benchmark_adapters",
+                  "to": "trace_storage",
+                  "label": "writes IOH traces / provenance",
+                  "collectionIndex": 19,
+                  "artifactIndex": 20
+                },
+                "right": {
+                  "id": "analysis-traces",
+                  "from": "analysis_usecases",
+                  "to": "trace_storage",
+                  "label": "reads trace data",
+                  "collectionIndex": 22,
+                  "artifactIndex": 23
+                },
+                "point": [
+                  862,
+                  819
+                ],
+                "sharedNode": "trace_storage"
+              },
+              {
+                "left": {
+                  "id": "benchmark-traces",
+                  "from": "benchmark_adapters",
+                  "to": "trace_storage",
+                  "label": "writes IOH traces / provenance",
+                  "collectionIndex": 19,
+                  "artifactIndex": 20
+                },
+                "right": {
+                  "id": "read-db",
+                  "from": "benchmark_read_repository",
+                  "to": "sqlite",
+                  "label": "read-only access",
+                  "collectionIndex": 24,
+                  "artifactIndex": 25
+                },
+                "point": [
+                  841,
+                  1044.6153846153845
+                ]
+              },
+              {
+                "left": {
+                  "id": "analysis-load",
+                  "from": "analysis_usecases",
+                  "to": "benchmark_read_repository",
+                  "label": "loads current champion data",
+                  "collectionIndex": 20,
+                  "artifactIndex": 21
+                },
+                "right": {
+                  "id": "analysis-rules",
+                  "from": "analysis_usecases",
+                  "to": "analysis_rules",
+                  "label": "calculates requested metrics",
+                  "collectionIndex": 21,
+                  "artifactIndex": 22
+                },
+                "point": [
+                  1079,
+                  495
+                ],
+                "sharedNode": "analysis_usecases"
+              },
+              {
+                "left": {
+                  "id": "analysis-traces",
+                  "from": "analysis_usecases",
+                  "to": "trace_storage",
+                  "label": "reads trace data",
+                  "collectionIndex": 22,
+                  "artifactIndex": 23
+                },
+                "right": {
+                  "id": "read-db",
+                  "from": "benchmark_read_repository",
+                  "to": "sqlite",
+                  "label": "read-only access",
+                  "collectionIndex": 24,
+                  "artifactIndex": 25
+                },
+                "point": [
+                  862,
+                  983
+                ]
+              }
+            ],
+            "detours": [
+              {
+                "relationship": {
+                  "id": "entry-to-di",
+                  "from": "notebook_entry",
+                  "to": "composition",
+                  "label": "opens workflow scope",
+                  "collectionIndex": 0,
+                  "artifactIndex": 1
+                },
+                "bends": 3,
+                "stretch": 1.224
+              },
+              {
+                "relationship": {
+                  "id": "engine-evaluation",
+                  "from": "llamea_engine",
+                  "to": "candidate_evaluation",
+                  "label": "evaluation callback",
+                  "collectionIndex": 8,
+                  "artifactIndex": 9
+                },
+                "bends": 4,
+                "stretch": 1.588
+              },
+              {
+                "relationship": {
+                  "id": "single-problem",
+                  "from": "single_synthesis",
+                  "to": "bbob_factory",
+                  "label": "creates objective problem",
+                  "collectionIndex": 11,
+                  "artifactIndex": 12
+                },
+                "bends": 4,
+                "stretch": 1.044
+              },
+              {
+                "relationship": {
+                  "id": "single-write",
+                  "from": "single_synthesis",
+                  "to": "synthesis_repository",
+                  "label": "creates / records experiment",
+                  "collectionIndex": 12,
+                  "artifactIndex": 13
+                },
+                "bends": 3,
+                "stretch": 1.078
+              },
+              {
+                "relationship": {
+                  "id": "benchmark-trials",
+                  "from": "benchmark_coordinator",
+                  "to": "benchmark_adapters",
+                  "label": "executes and resumes trials",
+                  "collectionIndex": 16,
+                  "artifactIndex": 17
+                },
+                "bends": 4,
+                "stretch": 1
+              },
+              {
+                "relationship": {
+                  "id": "analysis-load",
+                  "from": "analysis_usecases",
+                  "to": "benchmark_read_repository",
+                  "label": "loads current champion data",
+                  "collectionIndex": 20,
+                  "artifactIndex": 21
+                },
+                "bends": 4,
+                "stretch": 1.431
+              },
+              {
+                "relationship": {
+                  "id": "analysis-traces",
+                  "from": "analysis_usecases",
+                  "to": "trace_storage",
+                  "label": "reads trace data",
+                  "collectionIndex": 22,
+                  "artifactIndex": 23
+                },
+                "bends": 4,
+                "stretch": 1.369
+              },
+              {
+                "relationship": {
+                  "id": "repo-db",
+                  "from": "synthesis_repository",
+                  "to": "sqlite",
+                  "label": "writes synthesis state",
+                  "collectionIndex": 23,
+                  "artifactIndex": 24
+                },
+                "bends": 3,
+                "stretch": 1.251
+              },
+              {
+                "relationship": {
+                  "id": "read-db",
+                  "from": "benchmark_read_repository",
+                  "to": "sqlite",
+                  "label": "read-only access",
+                  "collectionIndex": 24,
+                  "artifactIndex": 25
+                },
+                "bends": 3,
+                "stretch": 1.102,
+                "directCorridorBlockers": [
+                  {
+                    "id": "bbob_factory",
+                    "label": "BBOB problem adapter",
+                    "box": [
+                      585,
+                      945,
+                      220,
+                      76
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "leadingSpace": {
+            "measured": true,
+            "emptyTopPx": 65,
+            "emptyTopRatio": 0.052,
+            "occupiedTop": 65,
+            "viewBoxTop": 0,
+            "canvasHeight": 1244,
+            "typicalNodeHeight": 76,
+            "reviewSuggested": false
+          },
+          "desktopReadability": {
+            "budgetBasis": "legacy-930",
+            "readerContract": "declared-wide-v1",
+            "availableDiagramWidth": 930,
+            "actualBudgetPx": 930,
+            "limit": "legacy",
+            "requestedTargetPx": 7.5,
+            "requestedTargetMet": false,
+            "hardFloorPx": 6,
+            "hardFloorMet": true,
+            "minimumOwner": {
+              "kind": "edge",
+              "id": "entry-to-di",
+              "from": "notebook_entry",
+              "to": "composition"
+            },
+            "minimumSourceTextPx": 8,
+            "minimumProjectedTextPx": 6.0291734197730955,
+            "semanticTextCount": 63
+          },
+          "issues": []
+        },
+        "provenance": "current",
+        "deliveryReceiptId": "059becb4-3bda-401b-8643-98a4653efe8c"
+      }
+    },
+    "browser-check": {
+      "status": "fail",
+      "exitCode": 1,
+      "durationMs": 607,
+      "command": [
+        "/opt/homebrew/Cellar/node/26.7.0/bin/node",
+        "/Users/nicolaibrahim/.agents/skills/archify/bin/archify.mjs",
+        "browser-check",
+        "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.html",
+        "--json",
+        "--require-provenance"
+      ],
+      "execution": "in-process",
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": false,
+        "command": "browser-check",
+        "evidenceKind": "automated-browser",
+        "status": "fail",
+        "visualReview": "not-requested",
+        "provenance": "current",
+        "deliveryReceiptId": "059becb4-3bda-401b-8643-98a4653efe8c",
+        "artifact": {
+          "path": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.html",
+          "sha256": "d136cda0b5c0423724523fde28c1a0a711b76f6d49847080089280329d3bf389",
+          "bytes": 889769
+        },
+        "state": {
+          "detail": "read",
+          "motion": "still"
+        },
+        "chrome": {
+          "status": "available",
+          "executable": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        },
+        "diagnostics": [
+          {
+            "code": "viewer/browser-check-runtime",
+            "severity": "error",
+            "message": "browser-check could not complete its Chrome inspection.",
+            "subject": {
+              "artifact": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.html"
+            },
+            "evidence": {
+              "reason": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome transport: Node v26.7.0, libuv 1.52.1, darwin; pid=34872, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+            },
+            "supportedFixes": [
+              "resolve the reported Chrome inspection error, then rerun browser-check"
+            ]
+          }
+        ],
+        "containment": {
+          "status": "fail",
+          "policy": "fit-or-reader-declared-readable-vertical-scroll",
+          "viewports": []
+        },
+        "themeStates": {
+          "status": "fail",
+          "viewports": []
+        },
+        "readability": {
+          "status": "fail",
+          "minimumProjectedNodeTextPx": 6,
+          "viewports": []
+        },
+        "viewerChrome": {
+          "status": "fail",
+          "viewports": []
+        },
+        "captures": {
+          "status": "not-requested",
+          "screenshots": [],
+          "contactSheet": null
+        },
+        "sidecars": {
+          "receipt": "aad_llm_architecture-generated.browser-check.json",
+          "files": []
+        },
+        "error": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome transport: Node v26.7.0, libuv 1.52.1, darwin; pid=34872, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+      }
+    }
+  },
+  "browserCheck": {
+    "requested": true,
+    "ran": false
+  },
+  "diagnostics": [
+    {
+      "code": "viewer/browser-check-runtime",
+      "severity": "error",
+      "message": "browser-check could not complete its Chrome inspection.",
+      "subject": {
+        "artifact": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.html"
+      },
+      "evidence": {
+        "reason": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome transport: Node v26.7.0, libuv 1.52.1, darwin; pid=34872, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+      },
+      "supportedFixes": [
+        "resolve the reported Chrome inspection error, then rerun browser-check"
+      ]
+    }
+  ],
+  "evidence": {
+    "receipt": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.finalize.json",
+    "summaryReceipt": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.finalize-summary.json",
+    "browserCheckReceipt": "/Users/nicolaibrahim/Desktop/proj/AAD_LLM/.archify/architecture-aad-llm-20261031-145032/aad_llm_architecture-generated.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "failedStage": "browser-check",
+  "finishedAt": "2026-10-31T13:52:16.039Z",
+  "durationMs": 1465,
+  "update": {
+    "status": "unavailable",
+    "installedVersion": null,
+    "availableVersion": null,
+    "releaseNotes": null,
+    "checkedAt": null,
+    "source": null,
+    "noticeRequired": false,
+    "noticeText": null,
+    "reason": "cache-unavailable"
+  }
+}

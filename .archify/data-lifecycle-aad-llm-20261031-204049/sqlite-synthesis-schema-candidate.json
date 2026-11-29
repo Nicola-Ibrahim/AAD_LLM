@@ -1,0 +1,295 @@
+{
+  "schema_version": 1,
+  "diagram_type": "erd",
+  "meta": {
+    "title": "AAD_LLM SQLite Synthesis Schema",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Nicola-Ibrahim/AAD_LLM.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "1ce5ad54d275f8160dc16ee3384fa3c2d0c9e145"
+    },
+    "output": ".archify/data-lifecycle-aad-llm-20261031-204049/sqlite-synthesis-schema-archify.html"
+  },
+  "layout": {
+    "mode": "grid",
+    "gapX": 88,
+    "gapY": 42
+  },
+  "entities": [
+    {
+      "id": "experiments",
+      "label": "experiments",
+      "tag": "synthesis",
+      "row": 0,
+      "col": 0,
+      "sublabel": "one synthesis execution",
+      "sources": [
+        {
+          "path": "src/shared/infra/database/tables.py",
+          "line": 22,
+          "end_line": 78
+        }
+      ],
+      "attributes": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "key": "pk"
+        },
+        {
+          "name": "problem_id",
+          "type": "INTEGER"
+        },
+        {
+          "name": "instance_id",
+          "type": "INTEGER"
+        },
+        {
+          "name": "dim",
+          "type": "INTEGER"
+        },
+        {
+          "name": "mode",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "llm_name",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "prompt_strategy",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "noise_std",
+          "type": "FLOAT?"
+        },
+        {
+          "name": "noise_model",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "budget",
+          "type": "INTEGER?"
+        },
+        {
+          "name": "max_iterations",
+          "type": "INTEGER?"
+        },
+        {
+          "name": "synthesis_seed",
+          "type": "INTEGER?"
+        },
+        {
+          "name": "true_optimum",
+          "type": "FLOAT?"
+        },
+        {
+          "name": "best_iteration",
+          "type": "INTEGER?"
+        },
+        {
+          "name": "best_algorithm",
+          "type": "VARCHAR?"
+        },
+        {
+          "name": "best_final_error",
+          "type": "FLOAT?"
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "started_at",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "finished_at",
+          "type": "VARCHAR?"
+        }
+      ]
+    },
+    {
+      "id": "iterations",
+      "label": "iterations",
+      "tag": "synthesis",
+      "row": 1,
+      "col": 0,
+      "sublabel": "generated candidate + score",
+      "sources": [
+        {
+          "path": "src/shared/infra/database/tables.py",
+          "line": 81,
+          "end_line": 129
+        }
+      ],
+      "attributes": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "key": "pk"
+        },
+        {
+          "name": "experiment_id",
+          "type": "INTEGER",
+          "key": "fk",
+          "references": "experiments.id"
+        },
+        {
+          "name": "algorithm_name",
+          "type": "VARCHAR?"
+        },
+        {
+          "name": "raw_fitness",
+          "type": "FLOAT?"
+        },
+        {
+          "name": "final_error",
+          "type": "FLOAT?"
+        },
+        {
+          "name": "relative_error",
+          "type": "FLOAT?"
+        },
+        {
+          "name": "error_per_evaluation",
+          "type": "FLOAT?"
+        },
+        {
+          "name": "timed_out",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "converged",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "convergence_threshold",
+          "type": "FLOAT?"
+        },
+        {
+          "name": "runtime_seconds",
+          "type": "FLOAT?"
+        },
+        {
+          "name": "llm_generation_time",
+          "type": "FLOAT?"
+        },
+        {
+          "name": "evaluations_used",
+          "type": "INTEGER?"
+        },
+        {
+          "name": "budget_consumed_pct",
+          "type": "FLOAT?"
+        },
+        {
+          "name": "evals_per_second",
+          "type": "FLOAT?"
+        },
+        {
+          "name": "code_lines",
+          "type": "INTEGER?"
+        },
+        {
+          "name": "code_length",
+          "type": "INTEGER?"
+        },
+        {
+          "name": "code_path",
+          "type": "VARCHAR?"
+        }
+      ]
+    },
+    {
+      "id": "error_logs",
+      "label": "error_logs",
+      "tag": "diagnostics",
+      "row": 1,
+      "col": 1,
+      "sublabel": "optional failure details",
+      "sources": [
+        {
+          "path": "src/shared/infra/database/tables.py",
+          "line": 132,
+          "end_line": 148
+        }
+      ],
+      "attributes": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "key": "pk"
+        },
+        {
+          "name": "iteration_id",
+          "type": "INTEGER",
+          "key": [
+            "fk",
+            "uk"
+          ],
+          "references": "iterations.id"
+        },
+        {
+          "name": "error_type",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "error_message",
+          "type": "VARCHAR?"
+        },
+        {
+          "name": "error_traceback",
+          "type": "VARCHAR?"
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "id": "experiment_iterations",
+      "from": "experiments",
+      "to": "iterations",
+      "label": "owns candidate records",
+      "fromCardinality": "one",
+      "toCardinality": "many",
+      "toOptional": true,
+      "identifying": false,
+      "variant": "dashed"
+    },
+    {
+      "id": "iteration_error_log",
+      "from": "iterations",
+      "to": "error_logs",
+      "label": "may have diagnostic",
+      "fromCardinality": "one",
+      "toCardinality": "one",
+      "toOptional": true,
+      "identifying": false,
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "violet",
+      "title": "How to read the fields",
+      "items": [
+        "A question mark on a type means the ORM column is nullable.",
+        "PK, FK and UK mark primary, foreign and unique keys.",
+        "error_logs.iteration_id is both a foreign key and unique, so an iteration has at most one error log."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Benchmark data is separate",
+      "items": [
+        "This diagram shows the declared SQLite ORM schema for synthesis.",
+        "Benchmark trial outcomes, provenance.json and IOH traces are filesystem artifacts, not tables in this schema."
+      ]
+    }
+  ]
+}

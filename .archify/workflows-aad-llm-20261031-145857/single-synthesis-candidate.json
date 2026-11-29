@@ -1,0 +1,323 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Single Synthesis Workflow",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Nicola-Ibrahim/AAD_LLM.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "1ce5ad54d275f8160dc16ee3384fa3c2d0c9e145"
+    },
+    "output": ".archify/workflows-aad-llm-20261031-145857/single-synthesis-archify.html"
+  },
+  "lanes": [
+    {
+      "id": "researcher",
+      "label": "Optional notebook call"
+    },
+    {
+      "id": "composition",
+      "label": "Composition"
+    },
+    {
+      "id": "application",
+      "label": "Evolution application"
+    },
+    {
+      "id": "runtime",
+      "label": "Execution and model adapters"
+    },
+    {
+      "id": "domain",
+      "label": "Evolution scoring rules"
+    },
+    {
+      "id": "storage",
+      "label": "Repositories"
+    }
+  ],
+  "mainPath": [
+    "notebook_call",
+    "provider",
+    "usecase",
+    "engine",
+    "evaluation",
+    "execution"
+  ],
+  "nodes": [
+    {
+      "id": "notebook_call",
+      "lane": "researcher",
+      "col": 0,
+      "type": "frontend",
+      "label": "Single-run notebook example",
+      "sublabel": "Optional; separate from campaign.run(...)",
+      "sources": [
+        {
+          "path": "notebooks/02_synthesis.ipynb",
+          "line": 735,
+          "end_line": 748
+        }
+      ]
+    },
+    {
+      "id": "provider",
+      "lane": "composition",
+      "col": 1,
+      "type": "backend",
+      "label": "TransientEvolutionProvider",
+      "sublabel": "memory repositories",
+      "sources": [
+        {
+          "path": "src/evolution/infra/di.py",
+          "line": 124,
+          "end_line": 141
+        }
+      ]
+    },
+    {
+      "id": "usecase",
+      "lane": "application",
+      "col": 2,
+      "type": "backend",
+      "label": "Synthesis.run",
+      "sublabel": "Creates one problem and experiment record",
+      "sources": [
+        {
+          "path": "src/evolution/application/synthesis/service.py",
+          "line": 21,
+          "end_line": 43
+        },
+        {
+          "path": "src/evolution/application/synthesis/service.py",
+          "line": 87,
+          "end_line": 121
+        }
+      ]
+    },
+    {
+      "id": "problem",
+      "lane": "runtime",
+      "col": 3,
+      "type": "cloud",
+      "label": "BBOB problem factory",
+      "sublabel": "Builds IOH problem + noise strategy",
+      "sources": [
+        {
+          "path": "src/shared/infra/problems/factory.py",
+          "line": 9,
+          "end_line": 26
+        }
+      ]
+    },
+    {
+      "id": "engine",
+      "lane": "runtime",
+      "col": 4,
+      "type": "cloud",
+      "label": "LLaMEAEngine / session",
+      "sublabel": "Queries configured model; runs generations",
+      "sources": [
+        {
+          "path": "src/evolution/infra/engines/llamea/runner.py",
+          "line": 350,
+          "end_line": 389
+        },
+        {
+          "path": "src/evolution/infra/engines/llamea/runner.py",
+          "line": 49,
+          "end_line": 59
+        },
+        {
+          "path": "src/evolution/infra/llm/client.py",
+          "line": 1,
+          "end_line": 25
+        }
+      ]
+    },
+    {
+      "id": "evaluation",
+      "lane": "application",
+      "col": 5,
+      "type": "backend",
+      "label": "Candidate evaluation",
+      "sublabel": "executes + scores",
+      "sources": [
+        {
+          "path": "src/evolution/application/synthesis/candidate_evaluation.py",
+          "line": 49,
+          "end_line": 54
+        },
+        {
+          "path": "src/evolution/application/synthesis/candidate_evaluation.py",
+          "line": 82,
+          "end_line": 123
+        }
+      ]
+    },
+    {
+      "id": "execution",
+      "lane": "runtime",
+      "col": 5,
+      "type": "cloud",
+      "label": "Guarded Python executor",
+      "sublabel": "Sandboxed execution + timeout boundary",
+      "sources": [
+        {
+          "path": "src/shared/infra/execution/candidate_executor.py",
+          "line": 11,
+          "end_line": 31
+        }
+      ]
+    },
+    {
+      "id": "scoring",
+      "lane": "domain",
+      "col": 5,
+      "type": "backend",
+      "label": "AlgorithmScoringService",
+      "sublabel": "Objective gap, fitness, failure penalties",
+      "sources": [
+        {
+          "path": "src/evolution/domain/services/algorithm_scoring.py",
+          "line": 26,
+          "end_line": 53
+        }
+      ]
+    },
+    {
+      "id": "repository",
+      "lane": "storage",
+      "col": 4,
+      "type": "database",
+      "label": "Synthesis repository",
+      "sublabel": "SQLite or memory",
+      "sources": [
+        {
+          "path": "src/evolution/infra/storage/synthesis/repository.py",
+          "line": 53,
+          "end_line": 76
+        },
+        {
+          "path": "src/evolution/infra/storage/synthesis/memory.py",
+          "line": 1,
+          "end_line": 30
+        },
+        {
+          "path": "src/evolution/domain/interfaces/synthesis_repository.py",
+          "line": 1,
+          "end_line": 30
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "open_direct_example",
+      "from": "notebook_call",
+      "to": "provider",
+      "label": "optional direct use case",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "resolve_synthesis",
+      "from": "provider",
+      "to": "usecase",
+      "label": "inject Synthesis",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "create_objective",
+      "from": "usecase",
+      "to": "problem",
+      "label": "create fixed problem instance",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "run_generations",
+      "from": "usecase",
+      "to": "engine",
+      "label": "run one LLaMEA session",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "create_record",
+      "from": "usecase",
+      "to": "repository",
+      "label": "create experiment record",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "candidate_callback",
+      "from": "engine",
+      "to": "evaluation",
+      "label": "evaluate each generated candidate",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "execute_code",
+      "from": "evaluation",
+      "to": "execution",
+      "label": "run generated Python",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "score_candidate",
+      "from": "evaluation",
+      "to": "scoring",
+      "label": "apply evolution rules",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "iteration_record",
+      "from": "engine",
+      "to": "repository",
+      "label": "save code and iteration metadata",
+      "variant": "default",
+      "role": "main"
+    },
+    {
+      "id": "feedback_to_engine",
+      "from": "evaluation",
+      "to": "engine",
+      "label": "fitness + feedback",
+      "variant": "dashed",
+      "role": "return"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "A separate application API",
+      "items": [
+        "Synthesis.run executes one experiment directly; it does not plan a campaign or start the process pool.",
+        "The current notebook example is commented out."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Candidate runtime",
+      "items": [
+        "Candidate execution is isolated from domain scoring; timeout and execution diagnostics are handled at the runtime boundary."
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Transient storage option",
+      "items": [
+        "The notebook example selects TransientEvolutionProvider, which substitutes memory repositories and a temporary checkpoint directory. The normal provider uses persistent SQLite and code storage."
+      ]
+    }
+  ]
+}
