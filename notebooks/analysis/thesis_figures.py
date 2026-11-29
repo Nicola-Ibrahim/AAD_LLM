@@ -6,7 +6,7 @@ import struct
 import warnings
 import zlib
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import plotly.io as pio
@@ -106,13 +106,46 @@ def _write_png(figure, path: Path) -> Path:
     return png_path
 
 
-def export_thesis_figures(root: Path, *, pdf: bool = False) -> Path:
+def export_thesis_figures(root: Path, *, pdf: bool = False, revised: bool = False) -> Path:
     pio.defaults.mathjax = None
     data = PublicationData(root)
-    output = root / "results" / "thesis_figures"
+    output = root / "results" / ("thesis_figures" if revised else "thesis_figures")
     output.mkdir(parents=True, exist_ok=True)
+    if revised:
+        from notebooks.analysis.thesis_comparison_plan import (
+            PLAN_VERSION,
+            comparison_plan,
+            family_panels,
+        )
+        from notebooks.analysis.thesis_discovery import discover_conditions
+
+        discovery = discover_conditions(data)
+        catalog = {
+            "plan_version": PLAN_VERSION,
+            "eligible": [
+                {
+                    **condition.metadata,
+                    "model": condition.model,
+                    "problem_id": condition.problem_id,
+                    "dimension": condition.dimension,
+                    "noise_std": condition.noise_std,
+                    "mode": condition.mode,
+                    "strategy": condition.strategy,
+                    "classical": condition.is_reference,
+                }
+                for condition in discovery.eligible
+            ],
+            "excluded": discovery.excluded,
+        }
+        (output / "figure_catalog.json").write_text(
+            json.dumps(catalog, default=str, indent=2), encoding="utf-8"
+        )
+        specs = comparison_plan()
+    else:
+        specs = figure_groups()
     rows = []
-    for spec in figure_groups():
+    for spec in specs:
+        families = family_panels(spec) if revised else None
         folder = output / spec.folder
         folder.mkdir(parents=True, exist_ok=True)
         base = {
@@ -130,11 +163,13 @@ def export_thesis_figures(root: Path, *, pdf: bool = False) -> Path:
             "targets": "",
             "target_rule": "",
         }
+        if revised:
+            base.update(plan_version=PLAN_VERSION, aggregate_groups=json.dumps(families))
         try:
             panels, evidence = _prepare(data, spec)
             base["sources"] = json.dumps(evidence, default=str, sort_keys=True)
             if spec.kinds == ("aggregate_ecdf",):
-                aggregate, targets = build_aggregate_ecdf(panels, budget=BUDGET)
+                aggregate, targets = build_aggregate_ecdf(panels, budget=BUDGET, families=families)
                 figures = {"aggregate_ecdf": aggregate}
             else:
                 convergence, ecdf, targets = build_profiles(panels, budget=BUDGET)
@@ -148,10 +183,10 @@ def export_thesis_figures(root: Path, *, pdf: bool = False) -> Path:
         for kind in spec.kinds:
             details = base | {
                 "kind": kind,
-                "targets": json.dumps(targets) if kind != "convergence" else "",
+                "targets": json.dumps(targets) if revised or kind != "convergence" else "",
                 "target_rule": (
                     TARGET_RULE + " Aggregate ECDFs weight functions equally."
-                    if kind != "convergence"
+                    if revised or kind != "convergence"
                     else ""
                 ),
             }
@@ -178,7 +213,7 @@ def export_thesis_figures(root: Path, *, pdf: bool = False) -> Path:
     report = [
         "# Thesis figure report",
         "",
-        f"Exported at {datetime.now(timezone.utc).isoformat()}",
+        f"Exported at {datetime.now(UTC).isoformat()}",
         "",
         f"Files exported: {sum(row['status'] == 'exported' for row in rows)}",
         "",
@@ -204,4 +239,8 @@ def export_thesis_figures(root: Path, *, pdf: bool = False) -> Path:
         "and target arrays, and figure_report.md for omitted figures.\n",
         encoding="utf-8",
     )
+    if revised and any(row["status"] == "exported" for row in rows):
+        from notebooks.analysis.thesis_curve_export import export_thesis_curves
+
+        export_thesis_curves(root, manifest=output / "figure_manifest.csv")
     return output

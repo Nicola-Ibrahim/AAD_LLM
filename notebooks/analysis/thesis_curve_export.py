@@ -106,10 +106,12 @@ def _load_runs(root: Path, source: dict) -> tuple[list, list[dict]]:
     return runs, failures
 
 
-def export_thesis_curves(root: Path, destination: Path | None = None) -> Path:
+def export_thesis_curves(
+    root: Path, destination: Path | None = None, *, manifest: Path | None = None
+) -> Path:
     """Recompute the saved figure selections and write only the numerical data."""
     root = root.resolve()
-    manifest = root / "results" / "thesis_figures" / "figure_manifest.csv"
+    manifest = (manifest or root / "results" / "thesis_figures" / "figure_manifest.csv").resolve()
     destination = (
         destination if destination is not None else manifest.with_name("figure_curves.json.gz")
     )
@@ -169,29 +171,35 @@ def export_thesis_curves(root: Path, destination: Path | None = None) -> Path:
         aggregated = []
         if any(row["kind"] == "aggregate_ecdf" for row in rows):
             functions = [int(i) for i in reference["functions"].split(";")]
+            groups = json.loads(reference.get("aggregate_groups") or "null")
             for solver, series in by_solver.items():
                 if sorted(source["problem_id"] for source, _ in series) != sorted(functions):
                     raise ValueError(
                         f"Unmatched aggregate function coverage for {group}/{slug}/{solver}"
                     )
                 by_function = {source["problem_id"]: (source, ecdf) for source, ecdf in series}
-                aggregate = np.mean([by_function[problem][1] for problem in functions], axis=0)
-                aggregated.append(
-                    {
-                        "solver": solver,
-                        "model": series[0][0]["model"],
-                        "mode": series[0][0]["mode"],
-                        "strategy": series[0][0]["strategy"],
-                        "dimension": series[0][0]["dimension"],
-                        "noise_std": series[0][0]["noise_std"],
-                        "function_ids": functions,
-                        "trial_count": sum(source["trial_count"] for source, _ in series),
-                        "trial_counts_by_function": {
-                            problem: by_function[problem][0]["trial_count"] for problem in functions
-                        },
-                        "ecdf": _numbers(aggregate),
-                    }
-                )
+                for name, subset in (groups or {"All selected functions": functions}).items():
+                    aggregate = np.mean([by_function[problem][1] for problem in subset], axis=0)
+                    aggregated.append(
+                        {
+                            "panel": name,
+                            "solver": solver,
+                            "model": series[0][0]["model"],
+                            "mode": series[0][0]["mode"],
+                            "strategy": series[0][0]["strategy"],
+                            "dimension": series[0][0]["dimension"],
+                            "noise_std": series[0][0]["noise_std"],
+                            "function_ids": subset,
+                            "trial_count": sum(
+                                by_function[problem][0]["trial_count"] for problem in subset
+                            ),
+                            "trial_counts_by_function": {
+                                problem: by_function[problem][0]["trial_count"]
+                                for problem in subset
+                            },
+                            "ecdf": _numbers(aggregate),
+                        }
+                    )
         figures.append(
             {
                 "group": group,
