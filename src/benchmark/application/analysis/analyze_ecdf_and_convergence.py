@@ -120,7 +120,7 @@ class AnalyzeEcdfAndConvergence:
                     filters={**provenance.filters, "mode": mode},
                     settings={
                         **provenance.settings,
-                        "profile_grid_policy": "fixed_budget_v3",
+                        "profile_grid_policy": "fixed_budgetthesis_figures",
                         "profile_grid_points": 300,
                     },
                 )

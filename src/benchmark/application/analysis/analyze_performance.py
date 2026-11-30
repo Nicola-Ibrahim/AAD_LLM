@@ -97,7 +97,7 @@ class AnalyzePerformance:
                     provenance,
                     settings={
                         **provenance.settings,
-                        "auc_grid_policy": "fixed_budget_v3",
+                        "auc_grid_policy": "fixed_budgetthesis_figures",
                         "auc_grid_points": 200,
                     },
                 )

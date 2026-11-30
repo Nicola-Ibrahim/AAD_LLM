@@ -147,7 +147,7 @@ def test_profiles_use_configured_fixed_budget(snapshot):
     )
     for condition in result.conditions:
         assert condition.evaluations[-1] == 1234
-    assert result.provenance.settings["profile_grid_policy"] == "fixed_budget_v3"
+    assert result.provenance.settings["profile_grid_policy"] == "fixed_budgetthesis_figures"
 
 
 def test_performance_uses_configured_fixed_budget(snapshot):
@@ -161,7 +161,7 @@ def test_performance_uses_configured_fixed_budget(snapshot):
         .value
     )
     assert ecdf.compute_auc_ecdf_matrix.call_args.kwargs["budget"] == 1234
-    assert result.provenance.settings["auc_grid_policy"] == "fixed_budget_v3"
+    assert result.provenance.settings["auc_grid_policy"] == "fixed_budgetthesis_figures"
 
 
 def test_fixed_budget_aligns_profiles_auc_and_attainment(snapshot):
@@ -500,15 +500,17 @@ def test_analysis_scope_disposes_on_use_case_failure(monkeypatch):
 
     database = MagicMock()
     monkeypatch.setattr(shared.infra.di, "Database", lambda: database)
-    with pytest.raises(RuntimeError):
-        with shared.infra.di.container_scope(
+    with (
+        pytest.raises(RuntimeError),
+        shared.infra.di.container_scope(
             benchmark.infra.di.BenchmarkProvider(),
             context={},
             request_context={BenchmarkConfig: BenchmarkConfig()},
-        ) as scope:
-            analysis = scope.get(AnalyzeEcdfAndConvergence)
-            assert isinstance(analysis, AnalyzeEcdfAndConvergence)
-            raise RuntimeError("interrupted")
+        ) as scope,
+    ):
+        analysis = scope.get(AnalyzeEcdfAndConvergence)
+        assert isinstance(analysis, AnalyzeEcdfAndConvergence)
+        raise RuntimeError("interrupted")
     database.dispose.assert_called_once()
 
 

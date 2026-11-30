@@ -106,11 +106,87 @@ def _write_png(figure, path: Path) -> Path:
     return png_path
 
 
-def export_thesis_figures(root: Path, *, pdf: bool = False, revised: bool = False) -> Path:
+def _export_compact_figures(data, discovery, output: Path, *, pdf: bool) -> list[dict]:
+    from notebooks.analysis.thesis_compact_plan import compact_plan
+    from notebooks.analysis.thesis_figure_render import build_compact_ecdf
+
+    rows = []
+    for spec in compact_plan(discovery):
+        folder = output / spec.folder
+        folder.mkdir(parents=True, exist_ok=True)
+        base = {
+            "group": spec.folder,
+            "figure": spec.slug,
+            "kind": "aggregate_ecdf",
+            "purpose": spec.purpose,
+            "limitation": spec.limitation,
+            "functions": ";".join(
+                map(
+                    str,
+                    sorted(
+                        {problem for panel in spec.panels for problem in panel.spec.problem_ids}
+                    ),
+                )
+            ),
+            "budget": BUDGET,
+            "trial_schedule": "Instances 2–21 paired with seeds 44–63",
+            "comparison_policy": (
+                "descriptive" if spec.descriptive else "matched generated execution constraints"
+            ),
+            "plan_version": "v3",
+            "target_rule": TARGET_RULE + " Aggregate ECDFs weight functions equally.",
+        }
+        panel_metadata = {}
+        panel_inputs = {}
+        sources = []
+        try:
+            for panel in spec.panels:
+                if panel.title in panel_inputs:
+                    raise ValueError(f"Duplicate display panel title: {panel.title}")
+                inputs, evidence = _prepare(data, panel.spec)
+                panel_inputs[panel.title] = inputs
+                panel_metadata[panel.title] = {
+                    "functions": panel.spec.problem_ids,
+                    "purpose": panel.spec.purpose,
+                    "limitation": panel.spec.limitation,
+                    "strict_timeout": panel.spec.strict_timeout,
+                }
+                sources.extend({**source, "panel": panel.title} for source in evidence)
+            figure, targets = build_compact_ecdf(panel_inputs, budget=BUDGET)
+        except ValueError as error:
+            rows.append(base | {"status": "skipped", "reason": str(error), "path": ""})
+            continue
+        base.update(
+            compact_panels=json.dumps(panel_metadata),
+            targets=json.dumps(targets),
+            sources=json.dumps(sources, default=str, sort_keys=True),
+        )
+        try:
+            path = _write_png(figure, folder / f"{spec.slug}_aggregate_ecdf")
+        except (OSError, ValueError, RuntimeError) as error:
+            rows.append(base | {"status": "export failed", "reason": str(error), "path": ""})
+            continue
+        rows.append(
+            base | {"status": "exported", "reason": "", "path": str(path.relative_to(data.root))}
+        )
+        if pdf:
+            pdf_path = path.with_suffix(".pdf")
+            try:
+                figure.write_image(pdf_path)
+            except (OSError, ValueError, RuntimeError) as error:
+                warnings.warn(f"Could not export {pdf_path}: {error}", stacklevel=2)
+    return rows
+
+
+def export_thesis_figures(
+    root: Path, *, pdf: bool = False, revised: bool = False, compact: bool = False
+) -> Path:
     pio.defaults.mathjax = None
+    root = root.resolve()
     data = PublicationData(root)
-    output = root / "results" / ("thesis_figures" if revised else "thesis_figures")
+    output = root / "results" / ("thesis_figures" if compact else "thesis_figures")
     output.mkdir(parents=True, exist_ok=True)
+    revised = revised or compact
     if revised:
         from notebooks.analysis.thesis_comparison_plan import (
             PLAN_VERSION,
@@ -120,8 +196,9 @@ def export_thesis_figures(root: Path, *, pdf: bool = False, revised: bool = Fals
         from notebooks.analysis.thesis_discovery import discover_conditions
 
         discovery = discover_conditions(data)
+        plan_version = "v3" if compact else PLAN_VERSION
         catalog = {
-            "plan_version": PLAN_VERSION,
+            "plan_version": plan_version,
             "eligible": [
                 {
                     **condition.metadata,
@@ -143,13 +220,16 @@ def export_thesis_figures(root: Path, *, pdf: bool = False, revised: bool = Fals
         specs = comparison_plan()
     else:
         specs = figure_groups()
-    rows = []
+    rows = _export_compact_figures(data, discovery, output, pdf=pdf) if compact else []
     for spec in specs:
         families = family_panels(spec) if revised else None
-        folder = output / spec.folder
+        group = spec.folder
+        if compact and spec.kinds != ("aggregate_ecdf",):
+            group = f"supplement/{group}"
+        folder = output / group
         folder.mkdir(parents=True, exist_ok=True)
         base = {
-            "group": spec.folder,
+            "group": group,
             "figure": spec.slug,
             "purpose": spec.purpose,
             "limitation": spec.limitation,
@@ -164,7 +244,7 @@ def export_thesis_figures(root: Path, *, pdf: bool = False, revised: bool = Fals
             "target_rule": "",
         }
         if revised:
-            base.update(plan_version=PLAN_VERSION, aggregate_groups=json.dumps(families))
+            base.update(plan_version=plan_version, aggregate_groups=json.dumps(families))
         try:
             panels, evidence = _prepare(data, spec)
             base["sources"] = json.dumps(evidence, default=str, sort_keys=True)

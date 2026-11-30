@@ -118,13 +118,22 @@ def export_thesis_curves(
     if not str(destination).endswith(".json.gz"):
         raise ValueError("The numerical export destination must end in .json.gz.")
     families: dict[tuple[str, str], list[dict]] = defaultdict(list)
-    with manifest.open(encoding="utf-8", newline="") as stream:
-        for row in csv.DictReader(stream):
-            if row["status"] == "exported":
-                image = (root / row["path"]).resolve()
-                if not image.is_relative_to(manifest.parent) or not image.is_file():
-                    raise ValueError(f"Figure listed in manifest is missing or misplaced: {image}")
-                families[row["group"], row["figure"]].append(row)
+    previous_limit = csv.field_size_limit()
+    # A grouped figure stores all panel provenance in one field. Its length
+    # cannot exceed the size of the UTF-8 manifest.
+    csv.field_size_limit(max(previous_limit, manifest.stat().st_size))
+    try:
+        with manifest.open(encoding="utf-8", newline="") as stream:
+            for row in csv.DictReader(stream):
+                if row["status"] == "exported":
+                    image = (root / row["path"]).resolve()
+                    if not image.is_relative_to(manifest.parent) or not image.is_file():
+                        raise ValueError(
+                            f"Figure listed in manifest is missing or misplaced: {image}"
+                        )
+                    families[row["group"], row["figure"]].append(row)
+    finally:
+        csv.field_size_limit(previous_limit)
     if not families:
         raise ValueError(f"No exported figures found in {manifest}")
 
@@ -144,7 +153,10 @@ def export_thesis_curves(
         targets = json.loads(target_json.pop())
         grid = np.geomspace(1, budget, 300)
         curves = []
-        by_solver: dict[str, list[tuple[dict, np.ndarray]]] = defaultdict(list)
+        by_panel_and_solver: dict[tuple[str | None, str], list[tuple[dict, np.ndarray]]] = (
+            defaultdict(list)
+        )
+        compact_panels = json.loads(reference.get("compact_panels") or "null")
         for source in json.loads(source_json):
             problem = source["problem_id"]
             key = json.dumps(source, sort_keys=True)
@@ -166,19 +178,25 @@ def export_thesis_curves(
                     "ecdf": _numbers(ecdf),
                 }
             )
-            by_solver[source["label"]].append((source, ecdf))
+            by_panel_and_solver[source.get("panel"), source["label"]].append((source, ecdf))
 
         aggregated = []
         if any(row["kind"] == "aggregate_ecdf" for row in rows):
             functions = [int(i) for i in reference["functions"].split(";")]
             groups = json.loads(reference.get("aggregate_groups") or "null")
-            for solver, series in by_solver.items():
-                if sorted(source["problem_id"] for source, _ in series) != sorted(functions):
+            for (panel, solver), series in by_panel_and_solver.items():
+                if compact_panels is None:
+                    required = functions
+                    panel_groups = groups or {"All selected functions": functions}
+                else:
+                    required = compact_panels[panel]["functions"]
+                    panel_groups = {panel: required}
+                if sorted(source["problem_id"] for source, _ in series) != sorted(required):
                     raise ValueError(
-                        f"Unmatched aggregate function coverage for {group}/{slug}/{solver}"
+                        f"Unmatched aggregate function coverage for {group}/{slug}/{panel}/{solver}"
                     )
                 by_function = {source["problem_id"]: (source, ecdf) for source, ecdf in series}
-                for name, subset in (groups or {"All selected functions": functions}).items():
+                for name, subset in panel_groups.items():
                     aggregate = np.mean([by_function[problem][1] for problem in subset], axis=0)
                     aggregated.append(
                         {
@@ -205,6 +223,9 @@ def export_thesis_curves(
                 "group": group,
                 "figure": slug,
                 "purpose": reference["purpose"],
+                "limitation": reference.get("limitation", ""),
+                "comparison_policy": reference.get("comparison_policy", ""),
+                "panels": compact_panels,
                 "paths_by_kind": {
                     kind: [row["path"] for row in rows if row["kind"] == kind]
                     for kind in sorted({row["kind"] for row in rows})
