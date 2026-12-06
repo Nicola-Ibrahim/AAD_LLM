@@ -110,9 +110,7 @@ class PublicationPanel:
     label: str
     curves: Mapping[str, Sequence[RunTrace]]
     noise_std: float = 0.0
-    trial_sources: Mapping[str, tuple[str, Sequence[tuple[int, int]]]] = field(
-        default_factory=dict
-    )
+    trial_sources: Mapping[str, tuple[str, Sequence[tuple[int, int]]]] = field(default_factory=dict)
 
     @property
     def title(self) -> str:
@@ -169,10 +167,7 @@ def _resolve_targets(
 
 def _series_key(solver: str) -> str:
     return (
-        solver.casefold()
-        .removeprefix("gwdg.")
-        .removeprefix("openai.")
-        .removeprefix("anthropic.")
+        solver.casefold().removeprefix("gwdg.").removeprefix("openai.").removeprefix("anthropic.")
     )
 
 
@@ -194,9 +189,7 @@ def _style(solver: str) -> dict[str, str | float]:
     if key in _SERIES_STYLE:
         _, color, dash = _SERIES_STYLE[key]
         return dict(color=color, dash=dash, width=1.8 if key in _BASELINES else 2.4)
-    label_key = next(
-        (key for key, (label, _, _) in _SERIES_STYLE.items() if label == solver), None
-    )
+    label_key = next((key for key, (label, _, _) in _SERIES_STYLE.items() if label == solver), None)
     if label_key is not None:
         _, color, dash = _SERIES_STYLE[label_key]
         return dict(color=color, dash=dash, width=2.4)
@@ -485,6 +478,17 @@ def build_compact_ecdf(
     colors = {
         condition: palette[index % len(palette)] for index, condition in enumerate(conditions)
     }
+    noise_levels = sorted(
+        (condition for condition in conditions if condition.startswith("σ = ")),
+        key=lambda condition: float(condition.removeprefix("σ = ")),
+    )
+    noise_legend = len(noise_levels) == len(conditions) and bool(noise_levels)
+    if noise_legend:
+        noise_palette = (0, 0.05, 0.1, 0.2, 1, 2, 10)
+        level_colors = dict(zip(noise_palette, (*palette, "#CC6677"), strict=True))
+        for condition in noise_levels:
+            level = float(condition.removeprefix("σ = "))
+            colors[condition] = level_colors.get(level, colors[condition])
     styles = {}
     for solver in labels:
         role, separator, condition = solver.partition(" · ")
@@ -497,9 +501,13 @@ def build_compact_ecdf(
         else:
             styles[solver] = _style(solver)
     width = max(620, _STYLE.panel_width * min(2, len(panels)))
-    legend_rows = max(
-        1, ceil(sum(40 + len(_display_name(label)) * 8 for label in labels) / (width - 120))
+    role_samples = {
+        solver.partition(" · ")[0]: styles[solver]["dash"] for solver in labels if " · " in solver
+    }
+    legend_labels = (
+        (*noise_levels, *role_samples) if noise_legend else tuple(map(_display_name, labels))
     )
+    legend_rows = max(1, ceil(sum(40 + len(label) * 8 for label in legend_labels) / (width - 120)))
     figure, columns = _figure(
         tuple(by_panel), columns=2, budget=budget, convergence=False, legend_rows=legend_rows
     )
@@ -508,9 +516,33 @@ def build_compact_ecdf(
         row, col = divmod(index, columns)
         for solver, values in curves.items():
             figure.add_trace(
-                _series(solver, grid, values, styles[solver], solver not in seen),
+                _series(
+                    solver, grid, values, styles[solver], not noise_legend and solver not in seen
+                ),
                 row=row + 1,
                 col=col + 1,
             )
             seen.add(solver)
+    if noise_legend:
+        for name, line in (
+            *((label, dict(color=colors[label], width=2.5)) for label in noise_levels),
+            *(
+                (label, dict(color="#424242", dash=dash, width=2.0))
+                for label, dash in role_samples.items()
+            ),
+        ):
+            figure.add_trace(
+                go.Scatter(
+                    x=[None],
+                    y=[None],
+                    mode="lines",
+                    name=name,
+                    line=line,
+                    hoverinfo="skip",
+                    showlegend=True,
+                ),
+                row=1,
+                col=1,
+            )
+        figure.update_layout(legend_itemclick=False, legend_itemdoubleclick=False)
     return figure, target_arrays

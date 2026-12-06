@@ -86,9 +86,9 @@ def _load_runs(root: Path, source: dict) -> tuple[list, list[dict]]:
     failures = []
     for instance, seed in sorted(by_identity):
         index = by_identity[instance, seed]
-        if math.isfinite(record["clean_errors"][index]):
-            continue
         trial = trial_records[index] if index < len(trial_records) else {}
+        if math.isfinite(record["clean_errors"][index]) and not trial.get("error_type"):
+            continue
         failures.append(
             {
                 "instance_id": instance,

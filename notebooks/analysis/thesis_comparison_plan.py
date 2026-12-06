@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+from notebooks.analysis.thesis_discovery import Discovery
 from notebooks.analysis.thesis_figure_groups import (
     CORE_PROBLEMS,
     EXTENDED_PROBLEMS,
@@ -189,7 +190,56 @@ def family_panels(spec: FigureSpec) -> dict[str, tuple[int, ...]] | None:
     return None
 
 
-def comparison_plan() -> tuple[FigureSpec, ...]:
-    """Return the declared figures in thesis order without availability-driven changes."""
+def comparison_plan(discovery: Discovery | None = None) -> tuple[FigureSpec, ...]:
+    """Return the declared figures and extend the Luna f8 profiles where validated."""
     specs = (*_model_comparisons(), *_within_models(), *_suite("explicit"), *_suite("implicit"))
+    if discovery is not None:
+        template = next(
+            spec
+            for spec in specs
+            if spec.folder == "05_noise_conditions" and spec.slug == "luna_f08"
+        )
+        references = {
+            (item.model, item.dimension, item.noise_std)
+            for item in discovery.eligible
+            if item.problem_id == 8 and item.is_reference
+        }
+        profiles = []
+        for dim in (10, 50):
+            for mode in ("explicit", "implicit"):
+                levels = sorted(
+                    {
+                        item.noise_std
+                        for item in discovery.eligible
+                        if item.model == LUNA
+                        and item.problem_id == 8
+                        and item.dimension == dim
+                        and item.mode == mode
+                        and item.strategy == "baseline"
+                    }
+                )
+                if len(levels) < 2:
+                    continue
+                series = tuple(
+                    item
+                    for noise in levels
+                    for item in (
+                        SeriesSpec("GPT-6 Luna", LUNA, mode, "baseline", dim, noise),
+                        *(
+                            ref
+                            for ref in _references(dim, noise)
+                            if (ref.strategy, dim, noise) in references
+                        ),
+                    )
+                )
+                profiles.append(
+                    replace(
+                        template,
+                        slug=f"luna_f08_{dim}d_{mode}",
+                        series=series,
+                        purpose=f"GPT-6 Luna: {dim}D {mode.title()} baseline across validated noise levels.",
+                    )
+                )
+        if profiles:
+            specs = tuple(spec for spec in specs if spec is not template) + tuple(profiles)
     return tuple(sorted(specs, key=lambda spec: spec.folder))

@@ -177,7 +177,10 @@ class PublicationData:
             identities[: executed_trial_count(record)].count(identities[i]) != 1 for i in indices
         ):
             raise ValueError(f"Duplicate selected trial identity in {path}")
-        runs, source_files = _aligned_runs(path.parent, record, set(indices), problem_id, dimension)
+        alignment = {}
+        runs, source_files = _aligned_runs(
+            path.parent, record, set(indices), problem_id, dimension, alignment=alignment
+        )
         timeout_values = [
             trial.get("execution_timeout_seconds") for trial in record.get("trial_records", [])
         ]
@@ -249,18 +252,26 @@ class PublicationData:
             "error_definition": record["error_definition"],
             "provenance_path": str(path.relative_to(self.root)),
             "trace_paths": [str(source.relative_to(self.root)) for source in source_files],
+            **alignment,
         }
         return VerifiedSeries(runs, metadata)
 
 
 def _aligned_runs(
-    folder: Path, record: dict, indices: set[int], problem_id: int, dimension: int
+    folder: Path,
+    record: dict,
+    indices: set[int],
+    problem_id: int,
+    dimension: int,
+    *,
+    alignment: dict | None = None,
 ) -> tuple[list[RunTrace], list[Path]]:
     """Align IOH runs to terminal provenance using trace indices or ordered instances."""
     found: dict[int, RunTrace] = {}
     sources: list[Path] = []
     explicit = {}
-    for i, trial in enumerate(record.get("trial_records", [])):
+    terminal_records = record.get("trial_records", [])
+    for i, trial in enumerate(terminal_records):
         trace_index = trial.get("trace_run_index")
         if trace_index is not None:
             if trace_index in explicit:
@@ -297,24 +308,62 @@ def _aligned_runs(
     )
     observed_traces = Counter(info["instance"] for info, _, _ in logged_runs)
     if explicit and expected_traces != observed_traces:
+        # A selected rerun can append complete attempts and persist absolute
+        # indices for its current schedule. Only use those recorded indices.
+        index_by_trial = {i: j for j, i in explicit.items()}
+        selected_traces = {i for i in indices if record["evaluations_used"][i] > 0}
+        recoverable = len(sources) == 2 and selected_traces <= explicit_records
+        for i in selected_traces:
+            trial = terminal_records[i]
+            j = index_by_trial.get(i)
+            instance = record["instance_ids"][i]
+            used = record["evaluations_used"][i]
+            recoverable = recoverable and (
+                type(j) is int
+                and 0 <= j < len(logged_runs)
+                and trial.get("instance_id") == instance
+                and trial.get("seed") == record["trial_seeds"][i]
+                and trial.get("evaluations_used") == used
+                and logged_runs[j][0]["instance"] == instance
+                and logged_runs[j][0]["evals"] == used
+                and len(logged_runs[j][1].evaluations) > 0
+                and max(logged_runs[j][1].evaluations) <= used
+            )
+        if recoverable:
+            if alignment is not None:
+                alignment["trace_recovery"] = {
+                    "ioh_trace_count": len(logged_runs),
+                    "selected_trace_indices": {
+                        i: index_by_trial[i] for i in sorted(selected_traces)
+                    },
+                    "policy": "Absolute provenance indices matched to IOH instance and evaluations",
+                }
+            logged_runs = [
+                (j, logged_runs[j]) for j in sorted(index_by_trial[i] for i in selected_traces)
+            ]
+        else:
+            logged_runs = list(enumerate(logged_runs))
         missing_instances = list((expected_traces - observed_traces).elements())
-        raise TraceAlignmentError(
-            folder,
-            {
-                "scheduled_trial_count": len(indices),
-                "provenance_trace_count": expected_traces.total(),
-                "ioh_trace_count": len(logged_runs),
-                "missing_instance_ids": missing_instances,
-                "extra_instance_ids": list((observed_traces - expected_traces).elements()),
-                "missing_scheduled_trials": [
-                    [record["instance_ids"][i], record["trial_seeds"][i]]
-                    for i in sorted(indices)
-                    if record["instance_ids"][i] in missing_instances
-                    and record["evaluations_used"][i] > 0
-                ],
-            },
-        )
-    for j, (info, run, dat_path) in enumerate(logged_runs):
+        if not recoverable:
+            raise TraceAlignmentError(
+                folder,
+                {
+                    "scheduled_trial_count": len(indices),
+                    "provenance_trace_count": expected_traces.total(),
+                    "ioh_trace_count": len(logged_runs),
+                    "missing_instance_ids": missing_instances,
+                    "extra_instance_ids": list((observed_traces - expected_traces).elements()),
+                    "missing_scheduled_trials": [
+                        [record["instance_ids"][i], record["trial_seeds"][i]]
+                        for i in sorted(indices)
+                        if record["instance_ids"][i] in missing_instances
+                        and record["evaluations_used"][i] > 0
+                    ],
+                },
+            )
+    else:
+        logged_runs = list(enumerate(logged_runs))
+    for j, (info, run, dat_path) in logged_runs:
         instance = info["instance"]
         i = explicit.get(j)
         if i is None:

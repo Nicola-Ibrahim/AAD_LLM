@@ -2,6 +2,7 @@
 
 import csv
 import json
+import re
 import struct
 import warnings
 import zlib
@@ -93,6 +94,16 @@ def _prepare(data: PublicationData, spec: FigureSpec) -> tuple[list[PublicationP
     return panels, evidence
 
 
+def _png_destination(folder: Path, slug: str, kind: str, reserved: set[Path]) -> Path:
+    """Reserve each output path before rendering so a collision cannot overwrite a figure."""
+    stem = re.sub(r"(?<=\d)\.(?=\d)", "p", slug)
+    path = folder / f"{stem}_{kind}.png"
+    if path in reserved:
+        raise ValueError(f"Duplicate figure output path: {path}")
+    reserved.add(path)
+    return path
+
+
 def _write_png(figure, path: Path) -> Path:
     """Render a high-resolution PNG with 300 DPI metadata."""
     raster = figure.to_image(format="png", scale=4)
@@ -114,12 +125,13 @@ def _write_png(figure, path: Path) -> Path:
             chunks.append(density)
         offset = end
 
-    png_path = path.with_suffix(".png")
-    png_path.write_bytes(b"".join(chunks))
-    return png_path
+    path.write_bytes(b"".join(chunks))
+    return path
 
 
-def _export_compact_figures(data, discovery, output: Path, *, pdf: bool) -> list[dict]:
+def _export_compact_figures(
+    data, discovery, output: Path, reserved: set[Path], *, pdf: bool
+) -> list[dict]:
     from notebooks.analysis.thesis_compact_plan import compact_plan
     from notebooks.analysis.thesis_figure_render import build_compact_ecdf
 
@@ -174,8 +186,9 @@ def _export_compact_figures(data, discovery, output: Path, *, pdf: bool) -> list
             targets=json.dumps(targets),
             sources=json.dumps(sources, default=str, sort_keys=True),
         )
+        destination = _png_destination(folder, spec.slug, "aggregate_ecdf", reserved)
         try:
-            path = _write_png(figure, folder / f"{spec.slug}_aggregate_ecdf")
+            path = _write_png(figure, destination)
         except (OSError, ValueError, RuntimeError) as error:
             rows.append(base | {"status": "export failed", "reason": str(error), "path": ""})
             continue
@@ -203,7 +216,7 @@ def _export_compact_figures(data, discovery, output: Path, *, pdf: bool) -> list
                     "sources": json.dumps(profile_sources, default=str, sort_keys=True),
                 }
                 for kind, profile_figure in (("convergence", convergence), ("ecdf", ecdf)):
-                    destination = profile_dir / f"{slug}_{kind}"
+                    destination = _png_destination(profile_dir, slug, kind, reserved)
                     try:
                         image = _write_png(profile_figure, destination)
                         rows.append(
@@ -278,10 +291,11 @@ def export_thesis_figures(
             json.dumps(catalog, default=str, indent=2), encoding="utf-8"
         )
         export_figure_inventory(data, discovery, output)
-        specs = comparison_plan()
+        specs = comparison_plan(discovery) if compact else comparison_plan()
     else:
         specs = figure_groups()
-    rows = _export_compact_figures(data, discovery, output, pdf=pdf) if compact else []
+    reserved: set[Path] = set()
+    rows = _export_compact_figures(data, discovery, output, reserved, pdf=pdf) if compact else []
     for spec in specs:
         families = family_panels(spec) if revised else None
         group = spec.folder
@@ -331,8 +345,9 @@ def export_thesis_figures(
                     else ""
                 ),
             }
+            destination = _png_destination(folder, spec.slug, kind, reserved)
             try:
-                path = _write_png(figures[kind], folder / f"{spec.slug}_{kind}")
+                path = _write_png(figures[kind], destination)
             except (OSError, ValueError, RuntimeError) as error:
                 rows.append(details | {"status": "export failed", "reason": str(error), "path": ""})
                 continue
@@ -346,6 +361,16 @@ def export_thesis_figures(
                 except (OSError, ValueError, RuntimeError) as error:
                     warnings.warn(f"Could not export {pdf_path}: {error}", stacklevel=2)
 
+    successful_paths = [
+        (root / row["path"]).resolve() for row in rows if row["status"] == "exported"
+    ]
+    if len(successful_paths) != len(set(successful_paths)):
+        raise ValueError("Successful manifest entries do not have unique PNG paths.")
+    if any(
+        not path.is_relative_to(output) or path.suffix != ".png" or not path.is_file()
+        for path in successful_paths
+    ):
+        raise ValueError("A successful manifest entry does not point to an existing export PNG.")
     fields = list(dict.fromkeys(field for row in rows for field in row))
     with (output / "figure_manifest.csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
@@ -370,10 +395,18 @@ def export_thesis_figures(
                 f"Excluded provenance artifacts: {len(discovery.excluded)}. "
                 "The figure catalog lists each exclusion and its validation evidence.",
                 "Inventory trial and failure totals use eligible native champion conditions. "
+                "The inventory separately counts failures from excluded conditions. "
                 "The failure export identifies whether its source condition was eligible.",
                 "",
                 "## Trial trace alignment findings",
                 "",
+                *(
+                    f"- {item.metadata['provenance_path']}: recovered the scheduled trial traces "
+                    f"from {item.metadata['trace_recovery']['ioh_trace_count']} logged runs "
+                    "using validated provenance indices. See the catalog for selected indices."
+                    for item in discovery.eligible
+                    if "trace_recovery" in item.metadata
+                ),
                 *(
                     f"- {item['provenance_path']}: {item['reason']}"
                     for item in discovery.excluded

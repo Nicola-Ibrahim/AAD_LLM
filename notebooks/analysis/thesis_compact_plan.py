@@ -127,18 +127,27 @@ def _overall_panel(
 def _overall_figures(
     index: dict[SeriesKey, set[int]], models: Sequence[str]
 ) -> tuple[CompactFigure, ...]:
-    # Keep the declared thesis scope visible if a required source is missing.
-    # The normal preparation step reports a missing condition without shrinking the cohort.
+    # Keep all five functions and all four models together in every retained panel.
+    core_panels = tuple(
+        panel
+        for setting in _CORE_SETTINGS
+        if _matched_functions(
+            index,
+            (
+                panel := _overall_panel(
+                    _CORE_MODELS, setting, "explicit", "baseline", CORE_PROBLEMS
+                )
+            ).spec.series,
+        )
+        == tuple(sorted(CORE_PROBLEMS))
+    )
     core = CompactFigure(
         "01_overall_models",
         "core_four_models",
         "Four core models on the five core functions, at 10D and 50D with σ=0 and σ=0.2.",
         _DESCRIPTIVE,
         True,
-        tuple(
-            _overall_panel(_CORE_MODELS, setting, "explicit", "baseline", CORE_PROBLEMS)
-            for setting in _CORE_SETTINGS
-        ),
+        core_panels,
         function_profiles=True,
     )
 
@@ -165,7 +174,7 @@ def _overall_figures(
         for peers, matched in by_peers.items():
             by_coverage[setting, mode, strategy, peers, tuple(matched)].append(model)
 
-    figures = [core]
+    figures = [core] if core_panels else []
     for (setting, mode, strategy, peers, functions), added_models in by_coverage.items():
         panel = _overall_panel((*peers, *added_models), setting, mode, strategy, functions)
         scope = "_".join(f"f{function}" for function in functions)

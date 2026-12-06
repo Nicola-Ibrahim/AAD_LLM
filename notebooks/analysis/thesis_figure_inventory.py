@@ -56,9 +56,11 @@ def _failure_rows(root: Path, discovery: Discovery) -> list[dict]:
         runtimes = record.get("runtimes") or []
         terminal_count = executed_trial_count(record)
         for i, error in enumerate((record.get("clean_errors") or [])[:terminal_count]):
-            if not isinstance(error, (int, float)) or math.isfinite(error):
-                continue
             trial = trials[i] if i < len(trials) and isinstance(trials[i], dict) else {}
+            if not trial.get("error_type") and (
+                not isinstance(error, (int, float)) or math.isfinite(error)
+            ):
+                continue
             identities = record.get("instance_ids") or []
             seeds = record.get("trial_seeds") or []
             if i >= min(len(identities), len(seeds)):
@@ -147,14 +149,21 @@ def export_figure_inventory(data: PublicationData, discovery: Discovery, output:
         "benchmark_trials",
         "failed_trials",
     )
+    failures = _failure_rows(data.root, discovery)
+    for row in failures:
+        if not row["eligible_condition"] and row["model"] in counts:
+            counts[row["model"]]["failed_trials_excluded"] += 1
     _write(output / "experimental_coverage.csv", _CONDITION + metrics, rows)
     _write(
         output / "experimental_inventory.csv",
-        ("model", *metrics),
-        [{"model": model, **counts[model]} for model in sorted(counts)],
+        ("model", *metrics, "failed_trials_excluded"),
+        [
+            {"model": model, "failed_trials_excluded": 0, **counts[model]}
+            for model in sorted(counts)
+        ],
     )
     _write(
         output / "benchmark_failures.csv",
         _CONDITION + _FAILURE,
-        _failure_rows(data.root, discovery),
+        failures,
     )
