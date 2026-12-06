@@ -59,7 +59,7 @@ class PublicationStyle:
     top_margin: int = 43
     untitled_top_margin: int = 13
     bottom_margin: int = 145
-    legend_offset: int = 67
+    legend_offset: int = 82
     x_label_offset: int = 38
     y_label_offset: int = 73
 
@@ -253,6 +253,7 @@ def _figure(
     extra_legend_height = 23 * (legend_rows - 1)
     bottom = _STYLE.bottom_margin + extra_legend_height
     height = _STYLE.panel_height * rows + 105 + extra_legend_height
+    plot_height = height - top - bottom
     figure.update_layout(
         template="plotly_white",
         font=dict(family=FONT_FAMILY, size=_STYLE.font_size, color=_STYLE.text_color),
@@ -263,7 +264,7 @@ def _figure(
             orientation="h",
             x=0.5,
             xanchor="center",
-            y=-0.14,
+            y=-_STYLE.legend_offset / plot_height,
             yanchor="top",
             font=dict(size=legend_font_size or _STYLE.font_size),
             bgcolor="rgba(255,255,255,0.95)",
@@ -571,7 +572,7 @@ def build_compact_ecdf(
             xref="paper",
             yref="paper",
             x=0.5,
-            y=-82 / plot_height,
+            y=-_STYLE.legend_offset / plot_height,
             xanchor="center",
             yanchor="top",
             showarrow=False,
