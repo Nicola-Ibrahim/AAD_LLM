@@ -18,7 +18,7 @@ integration or production deployment target. Do not describe proposals as implem
 | `src/evolution/` | Synthesis, campaigns, prompts, candidate feedback and scoring policy |
 | `src/benchmark/` | Champion selection, benchmark trials, resumption and analysis |
 | `src/shared/` | Common scientific/runtime capabilities and supporting adapters |
-| `notebooks/` | Research entry points; `analysis/plotting/` owns Plotly presentation and image export |
+| `notebooks/` | Research entry points; `analysis/benchmark/plotting/` owns benchmark Plotly presentation and image export |
 | `tests/`, `scripts/`, `docs/` | Verification, operational helpers and application documentation |
 | `.agents/skills/`, `.codex/` | Reusable agent procedures; role definitions, prompts and task records |
 

@@ -1,4 +1,4 @@
-"""Export the numerical curves of the saved thesis figure selections."""
+"""Export the numerical curves of the saved publication figure selections."""
 
 import csv
 import gzip
@@ -9,10 +9,10 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import numpy as np
-from notebooks.analysis.thesis_figure_data import _aligned_runs
-from notebooks.analysis.thesis_figure_render import CONVERGENCE_RULE
+from notebooks.analysis.publication.curves import prepare_curve_statistics
+from notebooks.analysis.publication.data import _aligned_runs
+from notebooks.analysis.publication.render import CONVERGENCE_RULE
 
-from benchmark.domain.services.ecdf import EcdfConvergenceEngine
 from benchmark.domain.trial_schedule import matching_trial_indices
 
 OBSERVATION_RULE = (
@@ -106,7 +106,7 @@ def _load_runs(root: Path, source: dict) -> tuple[list, list[dict]]:
     return runs, failures
 
 
-def export_thesis_curves(
+def export_publication_curves(
     root: Path, destination: Path | None = None, *, manifest: Path | None = None
 ) -> Path:
     """Recompute the saved figure selections and write only the numerical data."""
@@ -137,7 +137,6 @@ def export_thesis_curves(
     if not families:
         raise ValueError(f"No exported figures found in {manifest}")
 
-    engine = EcdfConvergenceEngine()
     loaded = {}
     figures = []
     for (group, slug), rows in families.items():
@@ -166,19 +165,18 @@ def export_thesis_curves(
             array = np.asarray(targets[str(problem)], dtype=float)
             if array.ndim != 1 or not array.size or not np.all(np.isfinite(array) & (array > 0)):
                 raise ValueError(f"Invalid saved ECDF target array for {group}/{slug}/f{problem}")
-            with np.errstate(invalid="ignore"):
-                median, q25, q75, ecdf = engine.compute_trajectory_and_ecdf(runs, grid, array)
+            stats = prepare_curve_statistics(runs, grid, array)
             curves.append(
                 {
                     **source,
                     "terminal_failures": failures,
-                    "median_clean_best_so_far_gap": _numbers(median),
-                    "q25_clean_best_so_far_gap": _numbers(q25),
-                    "q75_clean_best_so_far_gap": _numbers(q75),
-                    "ecdf": _numbers(ecdf),
+                    "median_clean_best_so_far_gap": _numbers(stats.median),
+                    "q25_clean_best_so_far_gap": _numbers(stats.lower),
+                    "q75_clean_best_so_far_gap": _numbers(stats.upper),
+                    "ecdf": _numbers(stats.ecdf),
                 }
             )
-            by_panel_and_solver[source.get("panel"), source["label"]].append((source, ecdf))
+            by_panel_and_solver[source.get("panel"), source["label"]].append((source, stats.ecdf))
 
         aggregated = []
         if any(row["kind"] == "aggregate_ecdf" for row in rows):

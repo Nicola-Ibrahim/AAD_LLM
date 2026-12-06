@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import pytest
-from notebooks.analysis.plotting.exporter import AnalysisFigureExporter
+from notebooks.analysis.benchmark.plotting.exporter import AnalysisFigureExporter
 
 from benchmark.application.analysis.analyze_ecdf_and_convergence import AnalyzeEcdfAndConvergence
 from benchmark.application.analysis.analyze_performance import AnalyzePerformance
@@ -34,7 +34,7 @@ from shared.application.errors import ArtifactError, StorageError
 
 ROOT = Path(__file__).resolve().parents[1]
 NOTEBOOKS = [
-    "analysis/06_convergence_ecdf_and_ablations.ipynb",
+    "analysis/benchmark/06_convergence_ecdf_and_ablations.ipynb",
 ]
 
 
@@ -202,7 +202,7 @@ def test_notebooks_call_use_cases_directly_and_resolve_only_during_setup() -> No
 
 
 def test_cross_function_figure_export_removed() -> None:
-    from notebooks.analysis.plotting import generalization
+    from notebooks.analysis.benchmark.plotting import generalization
 
     assert not hasattr(generalization, "export_cross_function")
 
@@ -210,7 +210,7 @@ def test_cross_function_figure_export_removed() -> None:
 def test_summary_exports_only_attainment_png_and_rebuilds_each_time(
     inputs: AnalysisSnapshot, png_exports, monkeypatch
 ) -> None:
-    from notebooks.analysis.plotting import summary
+    from notebooks.analysis.benchmark.plotting import summary
 
     from shared.config import RESULTS_DIR
 
@@ -350,7 +350,7 @@ def test_analysis_snapshots_round_trip(inputs, tmp_path, workflow):
     assert store.save(result) == directory
     assert not list(tmp_path.rglob("*.png"))
     if workflow == "ecdf_and_convergence":
-        from notebooks.analysis.plotting.profiles import build_profile
+        from notebooks.analysis.benchmark.plotting.profiles import build_profile
 
         figure = build_profile(restored.conditions[0], restored.mode, kind="ecdf", title="Reloaded")
         assert figure.data

@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 NOTEBOOKS = [
     ("02_synthesis.ipynb", "synthesis", "campaign"),
     ("03_benchmark.ipynb", "benchmark", "benchmark_coordinator"),
-    ("analysis/06_convergence_ecdf_and_ablations.ipynb", "analysis", "profile_analysis"),
+    ("analysis/benchmark/06_convergence_ecdf_and_ablations.ipynb", "analysis", "profile_analysis"),
 ]
 
 

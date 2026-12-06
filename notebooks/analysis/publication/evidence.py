@@ -1,4 +1,4 @@
-"""Export coverage and failure evidence alongside the publication figures."""
+"""Export provenance and failure evidence for publication figures."""
 
 import csv
 import json
@@ -8,8 +8,7 @@ from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
-from notebooks.analysis.thesis_discovery import Discovery
-from notebooks.analysis.thesis_figure_data import PublicationData
+from notebooks.analysis.publication.data import Discovery, PublicationData
 
 from benchmark.domain.benchmark_results import executed_trial_count
 

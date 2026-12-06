@@ -469,7 +469,7 @@ analysis use cases directly through `execute(...)`. Application use cases load a
 internal snapshot and calculate results without writes. Notebooks receive detached
 scientific results and resolved metadata, not live repositories or engine services.
 Plotly builders consume those results; `AnalysisFigureExporter` orchestrates PNG
-export under `notebooks/analysis/plotting/`, without figure caching.
+export under `notebooks/analysis/benchmark/plotting/`, without figure caching.
 `infra/storage/analysis_results_store.py` owns numeric persistence, separately composed
 by the same provider: compressed arrays, CSV statistics and provenance manifests under
 `results/analysis/`, plus established report CSVs. Reloading restores detached

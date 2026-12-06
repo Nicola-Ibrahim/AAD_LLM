@@ -1,4 +1,4 @@
-"""Inventory existing profile PNGs and possible numerical source snapshots."""
+"""Inventory saved benchmark visualization artifacts."""
 
 import hashlib
 import json

@@ -1,4 +1,4 @@
-"""Validate saved benchmark traces and export the thesis figure set."""
+"""Validate saved benchmark traces and export publication figures."""
 
 import csv
 import json
@@ -11,9 +11,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import plotly.io as pio
-from notebooks.analysis.thesis_figure_data import PublicationData
-from notebooks.analysis.thesis_figure_groups import FigureSpec, figure_groups
-from notebooks.analysis.thesis_figure_render import (
+from notebooks.analysis.publication.data import PublicationData
+from notebooks.analysis.publication.plan import FigureSpec, SeriesSpec, figure_groups
+from notebooks.analysis.publication.render import (
     CONVERGENCE_RULE,
     TARGET_RULE,
     PublicationPanel,
@@ -94,9 +94,25 @@ def _prepare(data: PublicationData, spec: FigureSpec) -> tuple[list[PublicationP
     return panels, evidence
 
 
-def _png_destination(folder: Path, slug: str, kind: str, reserved: set[Path]) -> Path:
+def _mode_filename_token(series: tuple[SeriesSpec, ...]) -> str | None:
+    modes = {item.mode for item in series if item.mode is not None}
+    if not modes:
+        return None
+    return "explicit_vs_implicit" if len(modes) > 1 else next(iter(modes))
+
+
+def _png_destination(
+    folder: Path,
+    slug: str,
+    kind: str,
+    reserved: set[Path],
+    *,
+    mode: str | None = None,
+) -> Path:
     """Reserve each output path before rendering so a collision cannot overwrite a figure."""
-    stem = re.sub(r"(?<=\d)\.(?=\d)", "p", slug)
+    stem = re.sub(r"(?<=\d)\.(?=\d)", "d", slug)
+    if mode and not all(token in stem.split("_") for token in mode.split("_")):
+        stem = f"{stem}_{mode}"
     path = folder / f"{stem}_{kind}.png"
     if path in reserved:
         raise ValueError(f"Duplicate figure output path: {path}")
@@ -129,11 +145,29 @@ def _write_png(figure, path: Path) -> Path:
     return path
 
 
+def _validate_successful_paths(root: Path, output: Path, rows: list[dict]) -> None:
+    successful = [row for row in rows if row["status"] == "exported"]
+    paths = [(root / row["path"]).resolve() for row in successful]
+    if len(paths) != len(set(paths)):
+        raise ValueError("Successful manifest entries do not have unique PNG paths.")
+    for row, path in zip(successful, paths, strict=True):
+        if (
+            not path.is_relative_to(output)
+            or path.suffix.lower() != ".png"
+            or not path.name.endswith(f"_{row['kind']}.png")
+            or not path.is_file()
+        ):
+            raise ValueError(
+                f"A successful {row['kind']} manifest entry does not map to an existing PNG: "
+                f"{row['path']}"
+            )
+
+
 def _export_compact_figures(
     data, discovery, output: Path, reserved: set[Path], *, pdf: bool
 ) -> list[dict]:
-    from notebooks.analysis.thesis_compact_plan import compact_plan
-    from notebooks.analysis.thesis_figure_render import build_compact_ecdf
+    from notebooks.analysis.publication.compact_plan import compact_plan
+    from notebooks.analysis.publication.render import build_compact_ecdf
 
     rows = []
     for spec in compact_plan(discovery):
@@ -163,6 +197,7 @@ def _export_compact_figures(
         }
         panel_metadata = {}
         panel_inputs = {}
+        mode_by_panel = {}
         sources = []
         try:
             for panel in spec.panels:
@@ -170,6 +205,7 @@ def _export_compact_figures(
                     raise ValueError(f"Duplicate display panel title: {panel.title}")
                 inputs, evidence = _prepare(data, panel.spec)
                 panel_inputs[panel.title] = inputs
+                mode_by_panel[panel.title] = _mode_filename_token(panel.spec.series)
                 panel_metadata[panel.title] = {
                     "functions": panel.spec.problem_ids,
                     "purpose": panel.spec.purpose,
@@ -186,7 +222,14 @@ def _export_compact_figures(
             targets=json.dumps(targets),
             sources=json.dumps(sources, default=str, sort_keys=True),
         )
-        destination = _png_destination(folder, spec.slug, "aggregate_ecdf", reserved)
+        all_modes = tuple(item for panel in spec.panels for item in panel.spec.series)
+        destination = _png_destination(
+            folder,
+            spec.slug,
+            "aggregate_ecdf",
+            reserved,
+            mode=_mode_filename_token(all_modes),
+        )
         try:
             path = _write_png(figure, destination)
         except (OSError, ValueError, RuntimeError) as error:
@@ -216,7 +259,9 @@ def _export_compact_figures(
                     "sources": json.dumps(profile_sources, default=str, sort_keys=True),
                 }
                 for kind, profile_figure in (("convergence", convergence), ("ecdf", ecdf)):
-                    destination = _png_destination(profile_dir, slug, kind, reserved)
+                    destination = _png_destination(
+                        profile_dir, slug, kind, reserved, mode=mode_by_panel[title]
+                    )
                     try:
                         image = _write_png(profile_figure, destination)
                         rows.append(
@@ -250,23 +295,23 @@ def _export_compact_figures(
     return rows
 
 
-def export_thesis_figures(
+def export_publication_figures(
     root: Path, *, pdf: bool = False, revised: bool = False, compact: bool = False
 ) -> Path:
     pio.defaults.mathjax = None
     root = root.resolve()
     data = PublicationData(root)
-    output = root / "results" / ("thesis_figures" if compact else "thesis_figures")
+    output = root / "results" / "thesis_figures"
     output.mkdir(parents=True, exist_ok=True)
     revised = revised or compact
     if revised:
-        from notebooks.analysis.thesis_comparison_plan import (
+        from notebooks.analysis.publication.data import discover_conditions
+        from notebooks.analysis.publication.evidence import export_figure_inventory
+        from notebooks.analysis.publication.plan import (
             PLAN_VERSION,
             comparison_plan,
             family_panels,
         )
-        from notebooks.analysis.thesis_discovery import discover_conditions
-        from notebooks.analysis.thesis_figure_inventory import export_figure_inventory
 
         discovery = discover_conditions(data)
         plan_version = "v3" if compact else PLAN_VERSION
@@ -345,7 +390,13 @@ def export_thesis_figures(
                     else ""
                 ),
             }
-            destination = _png_destination(folder, spec.slug, kind, reserved)
+            destination = _png_destination(
+                folder,
+                spec.slug,
+                kind,
+                reserved,
+                mode=_mode_filename_token(spec.series),
+            )
             try:
                 path = _write_png(figures[kind], destination)
             except (OSError, ValueError, RuntimeError) as error:
@@ -361,23 +412,14 @@ def export_thesis_figures(
                 except (OSError, ValueError, RuntimeError) as error:
                     warnings.warn(f"Could not export {pdf_path}: {error}", stacklevel=2)
 
-    successful_paths = [
-        (root / row["path"]).resolve() for row in rows if row["status"] == "exported"
-    ]
-    if len(successful_paths) != len(set(successful_paths)):
-        raise ValueError("Successful manifest entries do not have unique PNG paths.")
-    if any(
-        not path.is_relative_to(output) or path.suffix != ".png" or not path.is_file()
-        for path in successful_paths
-    ):
-        raise ValueError("A successful manifest entry does not point to an existing export PNG.")
+    _validate_successful_paths(root, output, rows)
     fields = list(dict.fromkeys(field for row in rows for field in row))
     with (output / "figure_manifest.csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)
     report = [
-        "# Thesis figure report",
+        "# Publication figure report",
         "",
         f"Exported at {datetime.now(UTC).isoformat()}",
         "",
@@ -429,14 +471,14 @@ def export_thesis_figures(
     ]
     (output / "figure_report.md").write_text("\n".join(report) + "\n", encoding="utf-8")
     (output / "README.md").write_text(
-        "# Thesis figures\n\n"
+        "# Publication figures\n\n"
         "The numbered directories contain the main figures, as 300 DPI PNGs. "
         "The appendix contains per-function profiles. Use figure_manifest.csv for the source evidence "
         "and target arrays, and figure_report.md for omitted figures.\n",
         encoding="utf-8",
     )
     if revised and any(row["status"] == "exported" for row in rows):
-        from notebooks.analysis.thesis_curve_export import export_thesis_curves
+        from notebooks.analysis.publication.curve_export import export_publication_curves
 
-        export_thesis_curves(root, manifest=output / "figure_manifest.csv")
+        export_publication_curves(root, manifest=output / "figure_manifest.csv")
     return output

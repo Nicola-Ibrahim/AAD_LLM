@@ -372,7 +372,7 @@ def test_profile_with_no_model_traces_is_empty(snapshot):
 
 
 def test_hardness_uses_only_available_model_noise_levels(snapshot):
-    from notebooks.analysis.plotting.performance import build_hardness_figure
+    from notebooks.analysis.benchmark.plotting.performance import build_hardness_figure
 
     dataset = BenchmarkDataset(
         conditions_data={

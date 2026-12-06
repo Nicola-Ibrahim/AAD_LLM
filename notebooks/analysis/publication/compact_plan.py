@@ -1,11 +1,12 @@
-"""Select compact thesis comparison panels from validated benchmark records."""
+"""Build discovery-driven compact publication figure selections."""
 
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from notebooks.analysis.thesis_discovery import Discovery
-from notebooks.analysis.thesis_figure_groups import (
+from notebooks.analysis.publication.data import Discovery
+from notebooks.analysis.publication.labels import model_display_name
+from notebooks.analysis.publication.plan import (
     CORE_PROBLEMS,
     LUNA,
     QWEN3,
@@ -13,8 +14,8 @@ from notebooks.analysis.thesis_figure_groups import (
     QWEN32,
     FigureSpec,
     SeriesSpec,
+    _baselines,
 )
-from notebooks.analysis.thesis_figure_render import model_display_name
 
 Setting = tuple[int, float]
 SeriesKey = tuple[str, int, float, str, str]
@@ -66,10 +67,7 @@ def _model_label(model: str) -> str:
 
 def _reference_series(setting: Setting, suffix: str = "") -> tuple[SeriesSpec, ...]:
     dim, noise = setting
-    return tuple(
-        SeriesSpec(label + suffix, None, None, solver, dim, noise)
-        for solver, label in _REFERENCE_LABELS.items()
-    )
+    return tuple(replace(item, label=item.label + suffix) for item in _baselines(dim, noise))
 
 
 def _matched_functions(
@@ -127,20 +125,16 @@ def _overall_panel(
 def _overall_figures(
     index: dict[SeriesKey, set[int]], models: Sequence[str]
 ) -> tuple[CompactFigure, ...]:
-    # Keep all five functions and all four models together in every retained panel.
-    core_panels = tuple(
-        panel
-        for setting in _CORE_SETTINGS
-        if _matched_functions(
-            index,
-            (
-                panel := _overall_panel(
-                    _CORE_MODELS, setting, "explicit", "baseline", CORE_PROBLEMS
-                )
-            ).spec.series,
-        )
-        == tuple(sorted(CORE_PROBLEMS))
-    )
+    # Preserve the four-model cohort on every function shared by all selected traces.
+    core_panels = []
+    for setting in _CORE_SETTINGS:
+        candidate = _overall_panel(_CORE_MODELS, setting, "explicit", "baseline", CORE_PROBLEMS)
+        matched = _matched_functions(index, candidate.spec.series)
+        if matched:
+            core_panels.append(
+                _overall_panel(_CORE_MODELS, setting, "explicit", "baseline", matched)
+            )
+    core_panels = tuple(core_panels)
     core = CompactFigure(
         "01_overall_models",
         "core_four_models",

@@ -173,7 +173,7 @@ click node_audit "https://github.com/nicola-ibrahim/aad_llm/blob/main/src/benchm
 click node_analysis "https://github.com/nicola-ibrahim/aad_llm/tree/main/src/benchmark/application/analysis"
 click node_analysis_services "https://github.com/nicola-ibrahim/aad_llm/blob/main/src/benchmark/domain/services/ecdf.py"
 click node_transfer "https://github.com/nicola-ibrahim/aad_llm/blob/main/src/benchmark/domain/services/transfer.py"
-click node_figures "https://github.com/nicola-ibrahim/aad_llm/blob/main/notebooks/analysis/plotting/summary.py"
+click node_figures "https://github.com/nicola-ibrahim/aad_llm/blob/main/notebooks/analysis/benchmark/plotting/summary.py"
 
 classDef toneNeutral fill:#f8fafc,stroke:#334155,stroke-width:1.5px,color:#0f172a
 classDef toneBlue fill:#dbeafe,stroke:#2563eb,stroke-width:1.5px,color:#172554
@@ -222,7 +222,7 @@ imports; analysis belongs to the benchmark context, not a third bounded context.
 - [analysis](https://github.com/nicola-ibrahim/aad_llm/tree/main/src/benchmark/application/analysis)
 - [analysis services](https://github.com/nicola-ibrahim/aad_llm/blob/main/src/benchmark/domain/services/ecdf.py)
 - [transfer](https://github.com/nicola-ibrahim/aad_llm/blob/main/src/benchmark/domain/services/transfer.py)
-- [figures](https://github.com/nicola-ibrahim/aad_llm/blob/main/notebooks/analysis/plotting/summary.py)
+- [figures](https://github.com/nicola-ibrahim/aad_llm/blob/main/notebooks/analysis/benchmark/plotting/summary.py)
 
 </details>
 
@@ -279,13 +279,13 @@ adjust the explicit parameters in notebook 02's setup cell before a quick experi
    work, failures, and resumable runs.
 5. [05_reliability_summary.ipynb](notebooks/analysis/05_reliability_summary.ipynb) — native reliability
    tables and the fixed-target attainment PNG.
-6. [06_convergence_ecdf_and_ablations.ipynb](notebooks/analysis/06_convergence_ecdf_and_ablations.ipynb)
+6. [06_convergence_ecdf_and_ablations.ipynb](notebooks/analysis/benchmark/06_convergence_ecdf_and_ablations.ipynb)
    — exploratory performance, strategy ablations, and detailed convergence/ECDF sweeps.
 7. [07_noise_robustness.ipynb](notebooks/analysis/07_noise_robustness.ipynb) — frozen-champion
    noise robustness only.
 
 The three analysis notebooks run independently. Their shared Plotly builders live
-in `notebooks/analysis/plotting/`; calculations remain in the domain engines.
+in `notebooks/analysis/benchmark/plotting/`; calculations remain in the domain engines.
 Calculation cells save ECDF/convergence arrays and statistical tables under
 `results/analysis/`. The notebook-owned `AnalysisFigureExporter` exports PNGs
 separately; saved numerical snapshots can be reloaded without recalculation.

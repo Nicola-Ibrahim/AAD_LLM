@@ -2,8 +2,8 @@
 
 import numpy as np
 import pytest
-from notebooks.analysis.plotting.profiles import build_profile
-from notebooks.analysis.plotting.style import (
+from notebooks.analysis.benchmark.plotting.profiles import build_profile
+from notebooks.analysis.benchmark.plotting.style import (
     CLASSICAL_SOLVERS_STYLE,
     STRATEGY_COLORS,
     get_solver_line_style,

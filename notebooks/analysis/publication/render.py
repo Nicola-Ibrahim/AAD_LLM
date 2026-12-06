@@ -7,11 +7,13 @@ from math import ceil, floor, log10
 
 import numpy as np
 import plotly.graph_objects as go
-from notebooks.analysis.plotting.style import (
+from notebooks.analysis.benchmark.plotting.style import (
     FONT_FAMILY,
     get_rgba_fill,
     get_solver_line_style,
 )
+from notebooks.analysis.publication.curves import prepare_curve_statistics
+from notebooks.analysis.publication.labels import model_display_name
 from plotly.subplots import make_subplots
 
 from benchmark.domain.services.ecdf import EcdfConvergenceEngine
@@ -41,22 +43,22 @@ CONVERGENCE_RULE = (
 
 @dataclass(frozen=True, slots=True)
 class PublicationStyle:
-    """Shared typography, geometry and line treatments for thesis plots."""
+    """Shared typography, geometry and line treatments for publication plots."""
 
-    panel_width: int = 370
-    panel_height: int = 235
+    panel_width: int = 440
+    panel_height: int = 300
     text_color: str = "#17212c"
     axis_color: str = "#526071"
     grid_color: str = "#e5e8ed"
     font_size: int = 15
     band_opacity: float = 0.10
-    horizontal_spacing: float = 0.12
-    row_title_space: float = 0.28
+    horizontal_spacing: float = 0.15
+    row_title_space: float = 0.42
     left_margin: int = 90
     right_margin: int = 23
     top_margin: int = 43
     untitled_top_margin: int = 13
-    bottom_margin: int = 125
+    bottom_margin: int = 145
     legend_offset: int = 67
     x_label_offset: int = 38
     y_label_offset: int = 73
@@ -171,12 +173,6 @@ def _series_key(solver: str) -> str:
     )
 
 
-def model_display_name(model: str) -> str:
-    """Use the same model names in panel titles and legends."""
-    key = _series_key(model).removesuffix("-instruct-q4_k_m.gguf")
-    return _SERIES_STYLE.get(key, (model, "", ""))[0]
-
-
 def _display_name(solver: str) -> str:
     role, separator, condition = solver.partition(" · ")
     if separator and role.casefold() == "champion":
@@ -196,6 +192,32 @@ def _style(solver: str) -> dict[str, str | float]:
     return get_solver_line_style(solver)
 
 
+def _noise_legend_text(
+    noise_levels: Sequence[str],
+    noise_labels: Mapping[str, str],
+    colors: Mapping[str, str],
+    role_samples: Mapping[str, str],
+) -> str:
+    """Build one inline legend row for noise colors and solver line styles."""
+    parts = [
+        f'<span style="color:{colors[level]}">━━━━</span>&nbsp;{noise_labels[level]}'
+        for level in noise_levels
+    ]
+    dash_samples = {
+        "solid": "━━━━",
+        "dash": "╌╌╌╌",
+        "dot": "······",
+        "dashdot": "—·—·",
+        "longdash": "╌╌╌╌╌╌",
+        "longdashdot": "—·—·—",
+    }
+    parts.extend(
+        f'<span style="color:#424242">{dash_samples.get(dash, "━━━━")}</span>&nbsp;{role}'
+        for role, dash in role_samples.items()
+    )
+    return "&nbsp;&nbsp;&nbsp;".join(parts)
+
+
 def _figure(
     titles: Sequence[str],
     *,
@@ -203,6 +225,9 @@ def _figure(
     budget: int,
     convergence: bool,
     legend_rows: int = 1,
+    legend_font_size: int | None = None,
+    minimum_width: int = 620,
+    show_legend: bool = True,
 ) -> tuple[go.Figure, int]:
     if not titles or columns < 1 or budget < 2:
         raise ValueError("A publication figure requires panels, columns, and a budget above one")
@@ -216,7 +241,6 @@ def _figure(
         rows=rows,
         cols=columns,
         specs=specs,
-        subplot_titles=list(titles),
         vertical_spacing=_STYLE.row_title_space / rows if rows > 1 else 0,
         horizontal_spacing=_STYLE.horizontal_spacing,
     )
@@ -224,27 +248,27 @@ def _figure(
         left, right = figure.layout.xaxis5.domain
         shift = 0.5 - (left + right) / 2
         figure.layout.xaxis5.domain = (left + shift, right + shift)
-        figure.layout.annotations[4].x = 0.5
 
-    top = _STYLE.top_margin if any(titles) else _STYLE.untitled_top_margin
+    top = _STYLE.untitled_top_margin
     extra_legend_height = 23 * (legend_rows - 1)
     bottom = _STYLE.bottom_margin + extra_legend_height
     height = _STYLE.panel_height * rows + 105 + extra_legend_height
-    plot_height = height - top - bottom
     figure.update_layout(
         template="plotly_white",
         font=dict(family=FONT_FAMILY, size=_STYLE.font_size, color=_STYLE.text_color),
-        width=max(620, _STYLE.panel_width * columns),
+        width=max(minimum_width, _STYLE.panel_width * columns),
         height=height,
-        showlegend=True,
+        showlegend=show_legend,
         legend=dict(
             orientation="h",
             x=0.5,
             xanchor="center",
-            y=-_STYLE.legend_offset / plot_height,
+            y=-0.14,
             yanchor="top",
-            bgcolor="rgba(0,0,0,0)",
-            borderwidth=0,
+            font=dict(size=legend_font_size or _STYLE.font_size),
+            bgcolor="rgba(255,255,255,0.95)",
+            bordercolor="#E2E8F0",
+            borderwidth=1,
         ),
         margin=dict(
             l=_STYLE.left_margin,
@@ -255,7 +279,6 @@ def _figure(
         paper_bgcolor="white",
         plot_bgcolor="white",
     )
-    figure.update_annotations(font_size=_STYLE.font_size)
     decades = range(floor(log10(budget)) + 1)
     figure.update_xaxes(
         type="log",
@@ -363,7 +386,6 @@ def build_profiles(
     ecdf, _ = _figure(titles, columns=columns, budget=budget, convergence=False)
     target_arrays = _resolve_targets(panels, targets)
     grid = np.geomspace(1, budget, 300)
-    engine = EcdfConvergenceEngine()
     seen = set()
     first_axis = {}
     for index, panel in enumerate(panels):
@@ -374,15 +396,22 @@ def build_profiles(
             convergence.update_yaxes(matches=axis, **position)
         for solver, runs in panel.curves.items():
             line = _style(solver)
-            with np.errstate(invalid="ignore"):
-                median, low, high, attainment = engine.compute_trajectory_and_ecdf(
-                    list(runs), grid, np.asarray(target_arrays[panel.problem_id])
-                )
+            stats = prepare_curve_statistics(
+                runs, grid, np.asarray(target_arrays[panel.problem_id])
+            )
             showlegend = solver not in seen
             _add_convergence(
-                convergence, position, solver, grid, median, low, high, line, showlegend
+                convergence,
+                position,
+                solver,
+                grid,
+                stats.median,
+                stats.lower,
+                stats.upper,
+                line,
+                showlegend,
             )
-            ecdf.add_trace(_series(solver, grid, attainment, line, showlegend), **position)
+            ecdf.add_trace(_series(solver, grid, stats.ecdf, line, showlegend), **position)
             seen.add(solver)
     return convergence, ecdf, target_arrays
 
@@ -415,12 +444,11 @@ def build_aggregate_ecdf(
         else [""]
     )
     figure, columns = _figure(titles, columns=2, budget=budget, convergence=False)
-    engine = EcdfConvergenceEngine()
     grid = np.geomspace(1, budget, 300)
     curves = {
-        (panel.problem_id, solver): engine.compute_ecdf(
-            list(runs), grid, np.asarray(target_arrays[panel.problem_id])
-        )
+        (panel.problem_id, solver): prepare_curve_statistics(
+            runs, grid, np.asarray(target_arrays[panel.problem_id])
+        ).ecdf
         for panel in panels
         for solver, runs in panel.curves.items()
     }
@@ -446,7 +474,6 @@ def build_compact_ecdf(
     target_arrays = _resolve_targets(
         [panel for group in panels.values() for panel in group], targets, distinct_series=True
     )
-    engine = EcdfConvergenceEngine()
     grid = np.geomspace(1, budget, 300)
     by_panel: dict[str, dict[str, np.ndarray]] = {}
     computed: dict[tuple[int, int], np.ndarray] = {}
@@ -460,9 +487,9 @@ def build_compact_ecdf(
                     raise ValueError(f"{title}: duplicate {solver} curve for f{function}")
                 key = (function, id(runs))
                 if key not in computed:
-                    computed[key] = engine.compute_ecdf(
-                        list(runs), grid, np.asarray(target_arrays[function])
-                    )
+                    computed[key] = prepare_curve_statistics(
+                        runs, grid, np.asarray(target_arrays[function])
+                    ).ecdf
                 curves[solver] = computed[key]
         solvers = tuple(next(iter(by_function.values())))
         if any(set(curves) != set(solvers) for curves in by_function.values()):
@@ -483,6 +510,7 @@ def build_compact_ecdf(
         key=lambda condition: float(condition.removeprefix("σ = ")),
     )
     noise_legend = len(noise_levels) == len(conditions) and bool(noise_levels)
+    noise_labels = {condition: "σ=" + condition.removeprefix("σ = ") for condition in noise_levels}
     if noise_legend:
         noise_palette = (0, 0.05, 0.1, 0.2, 1, 2, 10)
         level_colors = dict(zip(noise_palette, (*palette, "#CC6677"), strict=True))
@@ -500,16 +528,29 @@ def build_compact_ecdf(
             )
         else:
             styles[solver] = _style(solver)
-    width = max(620, _STYLE.panel_width * min(2, len(panels)))
+    width = max(1340 if noise_legend else 620, _STYLE.panel_width * min(2, len(panels)))
     role_samples = {
         solver.partition(" · ")[0]: styles[solver]["dash"] for solver in labels if " · " in solver
     }
     legend_labels = (
-        (*noise_levels, *role_samples) if noise_legend else tuple(map(_display_name, labels))
+        (*noise_labels.values(), *role_samples)
+        if noise_legend
+        else tuple(map(_display_name, labels))
     )
-    legend_rows = max(1, ceil(sum(40 + len(label) * 8 for label in legend_labels) / (width - 120)))
+    legend_rows = (
+        1
+        if noise_legend
+        else max(1, ceil(sum(40 + len(label) * 8 for label in legend_labels) / (width - 120)))
+    )
     figure, columns = _figure(
-        tuple(by_panel), columns=2, budget=budget, convergence=False, legend_rows=legend_rows
+        tuple(by_panel),
+        columns=2,
+        budget=budget,
+        convergence=False,
+        legend_rows=legend_rows,
+        legend_font_size=12 if noise_legend else None,
+        minimum_width=1340 if noise_legend else 620,
+        show_legend=not noise_legend,
     )
     seen = set()
     for index, curves in enumerate(by_panel.values()):
@@ -524,25 +565,20 @@ def build_compact_ecdf(
             )
             seen.add(solver)
     if noise_legend:
-        for name, line in (
-            *((label, dict(color=colors[label], width=2.5)) for label in noise_levels),
-            *(
-                (label, dict(color="#424242", dash=dash, width=2.0))
-                for label, dash in role_samples.items()
-            ),
-        ):
-            figure.add_trace(
-                go.Scatter(
-                    x=[None],
-                    y=[None],
-                    mode="lines",
-                    name=name,
-                    line=line,
-                    hoverinfo="skip",
-                    showlegend=True,
-                ),
-                row=1,
-                col=1,
-            )
-        figure.update_layout(legend_itemclick=False, legend_itemdoubleclick=False)
+        plot_height = figure.layout.height - figure.layout.margin.t - figure.layout.margin.b
+        figure.add_annotation(
+            text=_noise_legend_text(noise_levels, noise_labels, colors, role_samples),
+            xref="paper",
+            yref="paper",
+            x=0.5,
+            y=-82 / plot_height,
+            xanchor="center",
+            yanchor="top",
+            showarrow=False,
+            font=dict(family=FONT_FAMILY, size=12, color=_STYLE.text_color),
+            bgcolor="rgba(255,255,255,0.95)",
+            bordercolor="#E2E8F0",
+            borderwidth=1,
+            borderpad=6,
+        )
     return figure, target_arrays

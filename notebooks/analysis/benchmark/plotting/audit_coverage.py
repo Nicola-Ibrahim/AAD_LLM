@@ -5,7 +5,7 @@ from itertools import chain
 
 import pandas as pd
 import plotly.graph_objects as go
-from notebooks.analysis.plotting.style import FONT_FAMILY
+from notebooks.analysis.benchmark.plotting.style import FONT_FAMILY
 
 from shared.domain.bbob import BBOBFunction
 
