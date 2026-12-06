@@ -28,6 +28,7 @@ def _prepare(data: PublicationData, spec: FigureSpec) -> tuple[list[PublicationP
     evidence = []
     for problem in spec.problem_ids:
         settings = defaultdict(dict)
+        trial_sources = defaultdict(dict)
         for item in spec.series:
             result = data.load(
                 item.model or item.strategy,
@@ -38,6 +39,10 @@ def _prepare(data: PublicationData, spec: FigureSpec) -> tuple[list[PublicationP
                 item.strategy,
             )
             settings[item.dimension, item.noise_std][item.label] = result.runs
+            trial_sources[item.dimension, item.noise_std][item.label] = (
+                result.metadata["provenance_path"],
+                result.metadata["trial_schedule"],
+            )
             evidence.append(
                 {
                     **result.metadata,
@@ -56,7 +61,15 @@ def _prepare(data: PublicationData, spec: FigureSpec) -> tuple[list[PublicationP
             name = ""
             if len(settings) > 1:
                 name = f"{dimension}D · σ={noise:g}"
-            panels.append(PublicationPanel(problem, name, curves, noise_std=noise))
+            panels.append(
+                PublicationPanel(
+                    problem,
+                    name,
+                    curves,
+                    noise_std=noise,
+                    trial_sources=trial_sources[dimension, noise],
+                )
+            )
 
     if spec.strict_timeout:
         for classical in (False, True):
@@ -169,6 +182,52 @@ def _export_compact_figures(data, discovery, output: Path, *, pdf: bool) -> list
         rows.append(
             base | {"status": "exported", "reason": "", "path": str(path.relative_to(data.root))}
         )
+        if spec.function_profiles:
+            profile_dir = output / "02_function_profiles"
+            profile_dir.mkdir(exist_ok=True)
+            for index, (title, inputs) in enumerate(panel_inputs.items(), start=1):
+                slug = f"{spec.slug}_{index:02d}"
+                convergence, ecdf, arrays = build_profiles(inputs, budget=BUDGET, targets=targets)
+                profile_sources = [source for source in sources if source["panel"] == title]
+                panel = panel_metadata[title]
+                profile = base | {
+                    "group": profile_dir.name,
+                    "figure": slug,
+                    "functions": ";".join(map(str, panel["functions"])),
+                    "purpose": f"{spec.purpose} {title}",
+                    "comparison_policy": "matched generated execution constraints"
+                    if panel["strict_timeout"]
+                    else "descriptive",
+                    "compact_panels": "",
+                    "targets": json.dumps(arrays),
+                    "sources": json.dumps(profile_sources, default=str, sort_keys=True),
+                }
+                for kind, profile_figure in (("convergence", convergence), ("ecdf", ecdf)):
+                    destination = profile_dir / f"{slug}_{kind}"
+                    try:
+                        image = _write_png(profile_figure, destination)
+                        rows.append(
+                            profile
+                            | {
+                                "kind": kind,
+                                "status": "exported",
+                                "reason": "",
+                                "path": str(image.relative_to(data.root)),
+                            }
+                        )
+                    except (OSError, ValueError, RuntimeError) as error:
+                        rows.append(
+                            profile
+                            | {
+                                "kind": kind,
+                                "status": "export failed",
+                                "reason": str(error),
+                                "path": "",
+                            }
+                        )
+                        continue
+                    if pdf:
+                        profile_figure.write_image(destination.with_suffix(".pdf"))
         if pdf:
             pdf_path = path.with_suffix(".pdf")
             try:
@@ -194,6 +253,7 @@ def export_thesis_figures(
             family_panels,
         )
         from notebooks.analysis.thesis_discovery import discover_conditions
+        from notebooks.analysis.thesis_figure_inventory import export_figure_inventory
 
         discovery = discover_conditions(data)
         plan_version = "v3" if compact else PLAN_VERSION
@@ -217,6 +277,7 @@ def export_thesis_figures(
         (output / "figure_catalog.json").write_text(
             json.dumps(catalog, default=str, indent=2), encoding="utf-8"
         )
+        export_figure_inventory(data, discovery, output)
         specs = comparison_plan()
     else:
         specs = figure_groups()
@@ -303,6 +364,28 @@ def export_thesis_figures(
         "",
         CONVERGENCE_RULE,
         "",
+        *(
+            [
+                f"Validated conditions: {len(discovery.eligible)}.",
+                f"Excluded provenance artifacts: {len(discovery.excluded)}. "
+                "The figure catalog lists each exclusion and its validation evidence.",
+                "Inventory trial and failure totals use eligible native champion conditions. "
+                "The failure export identifies whether its source condition was eligible.",
+                "",
+                "## Trial trace alignment findings",
+                "",
+                *(
+                    f"- {item['provenance_path']}: {item['reason']}"
+                    for item in discovery.excluded
+                    if item.get("validation_details")
+                    or "misaligned" in str(item["reason"]).lower()
+                    or "missing trace" in str(item["reason"]).lower()
+                ),
+                "",
+            ]
+            if revised
+            else []
+        ),
         "## Skipped or failed exports",
         "",
         *(

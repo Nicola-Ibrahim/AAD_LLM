@@ -3,7 +3,7 @@
 import hashlib
 import json
 import sqlite3
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +27,14 @@ BASELINES = frozenset({"cmaes", "de", "pso"})
 class VerifiedSeries:
     runs: list[RunTrace]
     metadata: dict[str, object]
+
+
+class TraceAlignmentError(ValueError):
+    """Keep terminal and trace evidence available when a condition is excluded."""
+
+    def __init__(self, path: Path, findings: dict[str, object]) -> None:
+        self.findings = findings
+        super().__init__(f"Missing or extra IOH runs in {path}: {findings}")
 
 
 class PublicationData:
@@ -163,6 +171,8 @@ class PublicationData:
         path, record = selected[0]
         indices = matching_trial_indices(record, SCHEDULE)
         identities = list(zip(record["instance_ids"], record["trial_seeds"]))
+        if {identities[i] for i in indices} != set(SCHEDULE):
+            raise ValueError(f"Benchmark is missing scheduled terminal trials in {path}")
         if any(
             identities[: executed_trial_count(record)].count(identities[i]) != 1 for i in indices
         ):
@@ -181,6 +191,27 @@ class PublicationData:
         execution_contract = record.get("candidate_execution_contract")
         if not baseline and not execution_contract:
             raise ValueError(f"Missing candidate execution contract in {path}")
+        trial_records = record.get("trial_records", [])
+        failures = []
+        for i, run in zip(sorted(indices, key=identities.__getitem__), runs, strict=True):
+            trial = trial_records[i] if i < len(trial_records) else {}
+            if np.isfinite(record["clean_errors"][i]) and not trial.get("error_type"):
+                continue
+            failures.append(
+                {
+                    "instance_id": identities[i][0],
+                    "seed": identities[i][1],
+                    "runtime_seconds": record["runtimes"][i],
+                    "timeout_seconds": trial.get("execution_timeout_seconds", top_timeout),
+                    "evaluations_completed": record["evaluations_used"][i],
+                    "error_type": trial.get("error_type"),
+                    "failure_reason": trial.get("error_message")
+                    or trial.get("error_type")
+                    or "Nonfinite terminal clean error (reason not recorded)",
+                    "trace_available": bool(run.eval_count),
+                    "recorded_trace_points": run.eval_count,
+                }
+            )
         metadata = {
             "model": model,
             "problem_id": problem_id,
@@ -205,9 +236,8 @@ class PublicationData:
             "code_path": champion["code_path"] if champion else None,
             "trial_count": len(runs),
             "failed_trials": sum(not len(run.evaluations) for run in runs),
-            "terminal_failure_count": sum(
-                not np.isfinite(record["clean_errors"][i]) for i in indices
-            ),
+            "terminal_failure_count": len(failures),
+            "benchmark_failures": failures,
             "budget": record["budget"],
             "trial_schedule": SCHEDULE,
             "timeout_seconds": sorted(v for v in timeouts if v is not None)[0]
@@ -241,6 +271,7 @@ def _aligned_runs(
     for i, (instance, used) in enumerate(zip(record["instance_ids"], record["evaluations_used"])):
         if used > 0 and i not in explicit_records and i < executed_trial_count(record):
             by_instance[instance].append(i)
+    logged_runs = []
     for metadata_path in sorted(folder.glob("IOHprofiler*.json")):
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         if metadata["function_id"] != problem_id:
@@ -256,23 +287,48 @@ def _aligned_runs(
             if len(parsed) != len(logged):
                 raise ValueError(f"Trace and IOH run metadata disagree in {dat_path}")
             sources.extend((metadata_path, dat_path))
-            for j, (info, run) in enumerate(zip(logged, parsed)):
-                instance = info["instance"]
-                i = explicit.get(j)
-                if i is None:
-                    candidates = by_instance[instance]
-                    if not candidates:
-                        continue
-                    i = candidates.popleft()
-                if i not in indices:
-                    continue
-                if i in found or instance != record["instance_ids"][i]:
-                    raise ValueError(f"Duplicate or misaligned trial trace in {dat_path}")
-                if not np.all(np.isfinite(run.evaluations)) or not np.all(
-                    np.isfinite(run.raw_objectives)
-                ):
-                    raise ValueError(f"Nonfinite trace observation in {dat_path}")
-                found[i] = run
+            logged_runs.extend((info, run, dat_path) for info, run in zip(logged, parsed))
+    expected_traces = Counter(
+        instance
+        for instance, used in zip(
+            record["instance_ids"][: executed_trial_count(record)], record["evaluations_used"]
+        )
+        if used > 0
+    )
+    observed_traces = Counter(info["instance"] for info, _, _ in logged_runs)
+    if explicit and expected_traces != observed_traces:
+        missing_instances = list((expected_traces - observed_traces).elements())
+        raise TraceAlignmentError(
+            folder,
+            {
+                "scheduled_trial_count": len(indices),
+                "provenance_trace_count": expected_traces.total(),
+                "ioh_trace_count": len(logged_runs),
+                "missing_instance_ids": missing_instances,
+                "extra_instance_ids": list((observed_traces - expected_traces).elements()),
+                "missing_scheduled_trials": [
+                    [record["instance_ids"][i], record["trial_seeds"][i]]
+                    for i in sorted(indices)
+                    if record["instance_ids"][i] in missing_instances
+                    and record["evaluations_used"][i] > 0
+                ],
+            },
+        )
+    for j, (info, run, dat_path) in enumerate(logged_runs):
+        instance = info["instance"]
+        i = explicit.get(j)
+        if i is None:
+            candidates = by_instance[instance]
+            if not candidates:
+                continue
+            i = candidates.popleft()
+        if i not in indices:
+            continue
+        if i in found or instance != record["instance_ids"][i]:
+            raise ValueError(f"Duplicate or misaligned trial trace in {dat_path}")
+        if not np.all(np.isfinite(run.evaluations)) or not np.all(np.isfinite(run.raw_objectives)):
+            raise ValueError(f"Nonfinite trace observation in {dat_path}")
+        found[i] = run
     for i in indices - found.keys():
         if record["evaluations_used"][i] == 0 and record["clean_errors"][i] == float("inf"):
             found[i] = RunTrace(

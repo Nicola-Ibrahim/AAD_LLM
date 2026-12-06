@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import ceil, floor, log10
 
 import numpy as np
@@ -20,6 +20,7 @@ from shared.domain.bbob import BBOBFunction
 
 TARGET_RULE = (
     "For each function, pool traces from all selected solvers and panels of the comparison. "
+    "Count each source trial identity only once in the target pool. "
     "Use the existing 51-target adaptive rule on this pool. Use the noisy rule whenever any "
     "selected panel has positive noise, including mixed clean/noisy comparisons. For the "
     "lower bound, use the minimum per-trial positive gap floored at 1e-8 (clean) or the fifth "
@@ -83,6 +84,7 @@ _SERIES_STYLE = {
     "qwen3-coder-next": ("Qwen3", "#0072B2", "solid"),
     "gpt-6 luna": ("Luna", "#B85C00", "longdashdot"),
     "gpt-6-luna": ("Luna", "#B85C00", "longdashdot"),
+    "claude-sonnet-5-5": ("Claude Sonnet 5.5", "#CC6677", "dashdot"),
     "baseline": ("Baseline", "#0072B2", "solid"),
     "thinking": ("Thinking", "#AA4499", "dash"),
     "vectorization": ("Vectorization", "#117733", "longdash"),
@@ -108,6 +110,9 @@ class PublicationPanel:
     label: str
     curves: Mapping[str, Sequence[RunTrace]]
     noise_std: float = 0.0
+    trial_sources: Mapping[str, tuple[str, Sequence[tuple[int, int]]]] = field(
+        default_factory=dict
+    )
 
     @property
     def title(self) -> str:
@@ -142,11 +147,18 @@ def _resolve_targets(
             seen = set()
             for panel in group:
                 for solver, runs in panel.curves.items():
-                    source = (panel.noise_std, id(runs))
-                    if distinct_series and source in seen:
-                        continue
-                    seen.add(source)
-                    for run in runs:
+                    source = panel.trial_sources.get(solver)
+                    if source is not None and len(source[1]) != len(runs):
+                        raise ValueError(f"{panel.title}: trial identities do not match {solver}")
+                    for index, run in enumerate(runs):
+                        identity = (
+                            (source[0], source[1][index])
+                            if source is not None
+                            else (id(runs), index)
+                        )
+                        if (source is not None or distinct_series) and identity in seen:
+                            continue
+                        seen.add(identity)
                         dataset.add_run(key, solver, run)
             array = engine.compute_adaptive_targets(dataset, target_noise)
         if array.ndim != 1 or not array.size or not np.all(np.isfinite(array) & (array > 0)):
@@ -156,22 +168,38 @@ def _resolve_targets(
 
 
 def _series_key(solver: str) -> str:
-    return solver.casefold().removeprefix("gwdg.").removeprefix("openai.")
+    return (
+        solver.casefold()
+        .removeprefix("gwdg.")
+        .removeprefix("openai.")
+        .removeprefix("anthropic.")
+    )
+
+
+def model_display_name(model: str) -> str:
+    """Use the same model names in panel titles and legends."""
+    key = _series_key(model).removesuffix("-instruct-q4_k_m.gguf")
+    return _SERIES_STYLE.get(key, (model, "", ""))[0]
 
 
 def _display_name(solver: str) -> str:
     role, separator, condition = solver.partition(" · ")
     if separator and role.casefold() == "champion":
         return condition
-    key = _series_key(solver).removesuffix("-instruct-q4_k_m.gguf")
-    return _SERIES_STYLE.get(key, (solver, "", ""))[0]
+    return model_display_name(solver)
 
 
 def _style(solver: str) -> dict[str, str | float]:
-    key = _series_key(solver)
+    key = _series_key(solver).removesuffix("-instruct-q4_k_m.gguf")
     if key in _SERIES_STYLE:
         _, color, dash = _SERIES_STYLE[key]
         return dict(color=color, dash=dash, width=1.8 if key in _BASELINES else 2.4)
+    label_key = next(
+        (key for key, (label, _, _) in _SERIES_STYLE.items() if label == solver), None
+    )
+    if label_key is not None:
+        _, color, dash = _SERIES_STYLE[label_key]
+        return dict(color=color, dash=dash, width=2.4)
     return get_solver_line_style(solver)
 
 
