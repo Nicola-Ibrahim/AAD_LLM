@@ -4,6 +4,7 @@ import pandas as pd
 from pydantic import validate_call
 
 from evolution.application.campaign.conditions import (
+    MatrixCondition,
     NoiseConditionConfig,
     ProblemTarget,
     SynthesisModeConfig,
@@ -33,9 +34,9 @@ class CampaignAudit:
         self,
         *,
         model: ModelSelection,
-        problem_targets: list[ProblemTarget],
-        noise_conditions: list[NoiseConditionConfig],
-        synthesis_modes: list[SynthesisModeConfig],
+        problem_targets: list[ProblemTarget] | None = None,
+        noise_conditions: list[NoiseConditionConfig] | None = None,
+        synthesis_modes: list[SynthesisModeConfig] | None = None,
         iterations: int,
         budget: int,
         timeout_seconds: float,
@@ -43,14 +44,16 @@ class CampaignAudit:
         auto_resume: bool,
         skip_completed: bool,
         retry_failed_synthesis: bool,
+        matrix_conditions: list[MatrixCondition] | None = None,
     ) -> Result[tuple[pd.DataFrame, dict[str, object]]]:
         """Inspect the same explicit study parameters without dispatching work."""
         try:
             with self.logger.operation("synthesis coverage audit"):
                 config = CampaignSettings(
-                    problem_targets=problem_targets,
-                    noise_conditions=noise_conditions,
-                    synthesis_modes=synthesis_modes,
+                    problem_targets=problem_targets or [],
+                    noise_conditions=noise_conditions or [],
+                    synthesis_modes=synthesis_modes or [],
+                    matrix_conditions=matrix_conditions or [],
                     iterations=iterations,
                     budget=budget,
                     timeout_seconds=timeout_seconds,
@@ -127,6 +130,17 @@ class CampaignAudit:
 
                 total_cfg = len(df_matrix)
                 progress_pct = (total_done / max(1, total_cfg)) * 100
+                problem_targets = config.problem_targets
+                if not problem_targets:
+                    dimensions_by_problem: dict[int, set[int]] = {}
+                    for condition in config.matrix_conditions:
+                        dimensions_by_problem.setdefault(condition.problem_id, set()).add(
+                            condition.dim
+                        )
+                    problem_targets = [
+                        ProblemTarget(id=problem_id, dimensions=sorted(dimensions))
+                        for problem_id, dimensions in sorted(dimensions_by_problem.items())
+                    ]
 
                 summary: dict[str, object] = {
                     "model_name": llm_name,
@@ -137,7 +151,7 @@ class CampaignAudit:
                     "retry_failed_synthesis": config.retry_failed_synthesis,
                     "auto_resume": config.auto_resume,
                     "skip_completed": config.skip_completed,
-                    "problem_targets": config.problem_targets,
+                    "problem_targets": problem_targets,
                     "problem_ids": config.problem_ids,
                     "dimensions": config.dimensions,
                     "noise_stds": config.noise_stds,

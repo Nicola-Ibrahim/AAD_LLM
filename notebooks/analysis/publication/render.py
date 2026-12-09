@@ -1,6 +1,5 @@
 """Prepare comparable publication curves from validated benchmark traces."""
 
-from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from math import ceil, floor, log10
@@ -12,12 +11,11 @@ from notebooks.analysis.benchmark.plotting.style import (
     get_rgba_fill,
     get_solver_line_style,
 )
-from notebooks.analysis.publication.curves import prepare_curve_statistics
-from notebooks.analysis.publication.labels import model_display_name
+from notebooks.analysis.publication.analysis import PreparedPublication
+from notebooks.analysis.publication.plan import model_display_name
 from plotly.subplots import make_subplots
 
-from benchmark.domain.services.ecdf import EcdfConvergenceEngine
-from benchmark.domain.vos import BenchmarkCondition, BenchmarkDataset, RunTrace
+from benchmark.domain.vos import RunTrace
 from shared.domain.bbob import BBOBFunction
 
 TARGET_RULE = (
@@ -120,51 +118,6 @@ class PublicationPanel:
         landscape = BBOBFunction.get_class(self.problem_id)
         detail = f"{landscape} · {self.label}" if self.label else landscape
         return f"{name}<br><sup>{detail}</sup>"
-
-
-def _resolve_targets(
-    panels: Sequence[PublicationPanel],
-    supplied: Mapping[int, Sequence[float]] | None,
-    *,
-    distinct_series: bool = False,
-) -> dict[int, list[float]]:
-    by_function = defaultdict(list)
-    for panel in panels:
-        if not panel.curves or any(not runs for runs in panel.curves.values()):
-            raise ValueError(f"{panel.title} has a solver without trials")
-        by_function[panel.problem_id].append(panel)
-    engine = EcdfConvergenceEngine()
-    targets = {}
-    for problem, group in by_function.items():
-        if supplied is not None:
-            array = np.asarray(supplied[problem], dtype=float)
-        else:
-            # Pool for the target calculation only. The artificial dimension is not a
-            # scientific claim, and traces retain their own panel membership for plotting.
-            target_noise = max(panel.noise_std for panel in group)
-            key = BenchmarkCondition(dim=1, noise_std=target_noise, problem_id=problem)
-            dataset = BenchmarkDataset()
-            seen = set()
-            for panel in group:
-                for solver, runs in panel.curves.items():
-                    source = panel.trial_sources.get(solver)
-                    if source is not None and len(source[1]) != len(runs):
-                        raise ValueError(f"{panel.title}: trial identities do not match {solver}")
-                    for index, run in enumerate(runs):
-                        identity = (
-                            (source[0], source[1][index])
-                            if source is not None
-                            else (id(runs), index)
-                        )
-                        if (source is not None or distinct_series) and identity in seen:
-                            continue
-                        seen.add(identity)
-                        dataset.add_run(key, solver, run)
-            array = engine.compute_adaptive_targets(dataset, target_noise)
-        if array.ndim != 1 or not array.size or not np.all(np.isfinite(array) & (array > 0)):
-            raise ValueError(f"f{problem} needs a finite, positive ECDF target array")
-        targets[problem] = array.tolist()
-    return targets
 
 
 def _series_key(solver: str) -> str:
@@ -374,212 +327,190 @@ def _add_convergence(
     figure.add_trace(_series(solver, grid, _gap_for_display(median), line, showlegend), **position)
 
 
-def build_profiles(
-    panels: Sequence[PublicationPanel],
-    *,
-    budget: int = 100_000,
-    columns: int = 2,
-    targets: Mapping[int, Sequence[float]] | None = None,
-) -> tuple[go.Figure, go.Figure, dict[int, list[float]]]:
-    """Build convergence and ECDF figures from the same selected observations."""
-    titles = [panel.title for panel in panels]
-    convergence, columns = _figure(titles, columns=columns, budget=budget, convergence=True)
-    ecdf, _ = _figure(titles, columns=columns, budget=budget, convergence=False)
-    target_arrays = _resolve_targets(panels, targets)
-    grid = np.geomspace(1, budget, 300)
-    seen = set()
-    first_axis = {}
-    for index, panel in enumerate(panels):
-        row, col = divmod(index, columns)
-        position = dict(row=row + 1, col=col + 1)
-        axis = first_axis.setdefault(panel.problem_id, "y" if index == 0 else f"y{index + 1}")
-        if axis != ("y" if index == 0 else f"y{index + 1}"):
-            convergence.update_yaxes(matches=axis, **position)
-        for solver, runs in panel.curves.items():
-            line = _style(solver)
-            stats = prepare_curve_statistics(
-                runs, grid, np.asarray(target_arrays[panel.problem_id])
-            )
-            showlegend = solver not in seen
-            _add_convergence(
-                convergence,
-                position,
-                solver,
-                grid,
-                stats.median,
-                stats.lower,
-                stats.upper,
-                line,
-                showlegend,
-            )
-            ecdf.add_trace(_series(solver, grid, stats.ecdf, line, showlegend), **position)
-            seen.add(solver)
-    return convergence, ecdf, target_arrays
+class FigureRenderer:
+    """Build publication figures from validated panels and prepared numerical inputs."""
 
+    def __init__(self, style: PublicationStyle = _STYLE) -> None:
+        self.style = style
 
-def build_aggregate_ecdf(
-    panels: Sequence[PublicationPanel],
-    *,
-    budget: int = 100_000,
-    targets: Mapping[int, Sequence[float]] | None = None,
-    families: Mapping[str, Sequence[int]] | None = None,
-) -> tuple[go.Figure, dict[int, list[float]]]:
-    """Average function-wise attainment with equal weight and matched solver coverage."""
-    if not panels:
-        raise ValueError("An aggregate ECDF requires at least one function")
-    by_function = {panel.problem_id: panel for panel in panels}
-    if len(by_function) != len(panels):
-        raise ValueError("An aggregate ECDF requires precisely one panel per function")
-    solvers = list(panels[0].curves)
-    if any(set(panel.curves) != set(solvers) for panel in panels):
-        raise ValueError("An aggregate ECDF requires matching function coverage for all solvers")
-    groups = families if families is not None else {"All selected functions": tuple(by_function)}
-    if not groups or any(not ids or len(ids) != len(set(ids)) for ids in groups.values()):
-        raise ValueError("ECDF groups need unique, nonempty function selections")
-    if any(problem not in by_function for ids in groups.values() for problem in ids):
-        raise ValueError("An ECDF group requests a function absent from the validated data")
-    target_arrays = _resolve_targets(panels, targets)
-    titles = (
-        [f"{_SHORT_FAMILIES.get(name, name)} ({len(ids)})" for name, ids in groups.items()]
-        if len(groups) > 1
-        else [""]
-    )
-    figure, columns = _figure(titles, columns=2, budget=budget, convergence=False)
-    grid = np.geomspace(1, budget, 300)
-    curves = {
-        (panel.problem_id, solver): prepare_curve_statistics(
-            runs, grid, np.asarray(target_arrays[panel.problem_id])
-        ).ecdf
-        for panel in panels
-        for solver, runs in panel.curves.items()
-    }
-    for index, ids in enumerate(groups.values()):
-        row, col = divmod(index, columns)
-        for solver in solvers:
-            values = np.mean([curves[problem, solver] for problem in ids], axis=0)
-            figure.add_trace(
-                _series(solver, grid, values, _style(solver), index == 0), row=row + 1, col=col + 1
-            )
-    return figure, target_arrays
-
-
-def build_compact_ecdf(
-    panels: Mapping[str, Sequence[PublicationPanel]],
-    *,
-    budget: int = 100_000,
-    targets: Mapping[int, Sequence[float]] | None = None,
-) -> tuple[go.Figure, dict[int, list[float]]]:
-    """Draw matched function averages with one set of shared targets and a shared legend."""
-    if not panels or any(not group for group in panels.values()):
-        raise ValueError("Each compact ECDF panel requires benchmark functions")
-    target_arrays = _resolve_targets(
-        [panel for group in panels.values() for panel in group], targets, distinct_series=True
-    )
-    grid = np.geomspace(1, budget, 300)
-    by_panel: dict[str, dict[str, np.ndarray]] = {}
-    computed: dict[tuple[int, int], np.ndarray] = {}
-    for title, group in panels.items():
-        by_function: dict[int, dict[str, np.ndarray]] = defaultdict(dict)
-        for panel in group:
-            function = panel.problem_id
-            curves = by_function[function]
+    def build_profiles(
+        self,
+        panels: Sequence[PublicationPanel],
+        prepared: PreparedPublication,
+        *,
+        budget: int = 100_000,
+        columns: int = 2,
+        targets: Mapping[int, Sequence[float]] | None = None,
+    ) -> tuple[go.Figure, go.Figure, dict[int, list[float]]]:
+        """Build convergence and ECDF figures from the same selected observations."""
+        titles = [panel.title for panel in panels]
+        convergence, columns = _figure(titles, columns=columns, budget=budget, convergence=True)
+        ecdf, _ = _figure(titles, columns=columns, budget=budget, convergence=False)
+        target_arrays = prepared.targets
+        grid = prepared.grid
+        seen = set()
+        first_axis = {}
+        for index, panel in enumerate(panels):
+            row, col = divmod(index, columns)
+            position = dict(row=row + 1, col=col + 1)
+            axis = first_axis.setdefault(panel.problem_id, "y" if index == 0 else f"y{index + 1}")
+            if axis != ("y" if index == 0 else f"y{index + 1}"):
+                convergence.update_yaxes(matches=axis, **position)
             for solver, runs in panel.curves.items():
-                if solver in curves:
-                    raise ValueError(f"{title}: duplicate {solver} curve for f{function}")
-                key = (function, id(runs))
-                if key not in computed:
-                    computed[key] = prepare_curve_statistics(
-                        runs, grid, np.asarray(target_arrays[function])
-                    ).ecdf
-                curves[solver] = computed[key]
-        solvers = tuple(next(iter(by_function.values())))
-        if any(set(curves) != set(solvers) for curves in by_function.values()):
-            raise ValueError(f"{title}: aggregate curves require matching function coverage")
-        by_panel[title] = {
-            solver: np.mean([curves[solver] for curves in by_function.values()], axis=0)
-            for solver in solvers
-        }
+                line = _style(solver)
+                stats = prepared.curves[panel.problem_id, id(runs)]
+                showlegend = solver not in seen
+                _add_convergence(
+                    convergence,
+                    position,
+                    solver,
+                    grid,
+                    stats.median,
+                    stats.lower,
+                    stats.upper,
+                    line,
+                    showlegend,
+                )
+                ecdf.add_trace(_series(solver, grid, stats.ecdf, line, showlegend), **position)
+                seen.add(solver)
+        return convergence, ecdf, target_arrays
 
-    labels = dict.fromkeys(solver for panel in by_panel.values() for solver in panel)
-    conditions = dict.fromkeys(solver.split(" · ", 1)[1] for solver in labels if " · " in solver)
-    palette = ("#0072B2", "#B85C00", "#117733", "#AA4499", "#6A5ACD", "#8C564B")
-    colors = {
-        condition: palette[index % len(palette)] for index, condition in enumerate(conditions)
-    }
-    noise_levels = sorted(
-        (condition for condition in conditions if condition.startswith("σ = ")),
-        key=lambda condition: float(condition.removeprefix("σ = ")),
-    )
-    noise_legend = len(noise_levels) == len(conditions) and bool(noise_levels)
-    noise_labels = {condition: "σ=" + condition.removeprefix("σ = ") for condition in noise_levels}
-    if noise_legend:
-        noise_palette = (0, 0.05, 0.1, 0.2, 1, 2, 10)
-        level_colors = dict(zip(noise_palette, (*palette, "#CC6677"), strict=True))
-        for condition in noise_levels:
-            level = float(condition.removeprefix("σ = "))
-            colors[condition] = level_colors.get(level, colors[condition])
-    styles = {}
-    for solver in labels:
-        role, separator, condition = solver.partition(" · ")
-        key = _series_key(role)
-        if separator and key in {*_BASELINES, "champion"}:
-            dash = _SERIES_STYLE[key][2] if key in _BASELINES else "solid"
-            styles[solver] = dict(
-                color=colors[condition], dash=dash, width=1.4 if key in _BASELINES else 2.6
-            )
-        else:
-            styles[solver] = _style(solver)
-    width = max(1340 if noise_legend else 620, _STYLE.panel_width * min(2, len(panels)))
-    role_samples = {
-        solver.partition(" · ")[0]: styles[solver]["dash"] for solver in labels if " · " in solver
-    }
-    legend_labels = (
-        (*noise_labels.values(), *role_samples)
-        if noise_legend
-        else tuple(map(_display_name, labels))
-    )
-    legend_rows = (
-        1
-        if noise_legend
-        else max(1, ceil(sum(40 + len(label) * 8 for label in legend_labels) / (width - 120)))
-    )
-    figure, columns = _figure(
-        tuple(by_panel),
-        columns=2,
-        budget=budget,
-        convergence=False,
-        legend_rows=legend_rows,
-        legend_font_size=12 if noise_legend else None,
-        minimum_width=1340 if noise_legend else 620,
-        show_legend=not noise_legend,
-    )
-    seen = set()
-    for index, curves in enumerate(by_panel.values()):
-        row, col = divmod(index, columns)
-        for solver, values in curves.items():
-            figure.add_trace(
-                _series(
-                    solver, grid, values, styles[solver], not noise_legend and solver not in seen
-                ),
-                row=row + 1,
-                col=col + 1,
-            )
-            seen.add(solver)
-    if noise_legend:
-        plot_height = figure.layout.height - figure.layout.margin.t - figure.layout.margin.b
-        figure.add_annotation(
-            text=_noise_legend_text(noise_levels, noise_labels, colors, role_samples),
-            xref="paper",
-            yref="paper",
-            x=0.5,
-            y=-_STYLE.legend_offset / plot_height,
-            xanchor="center",
-            yanchor="top",
-            showarrow=False,
-            font=dict(family=FONT_FAMILY, size=12, color=_STYLE.text_color),
-            bgcolor="rgba(255,255,255,0.95)",
-            bordercolor="#E2E8F0",
-            borderwidth=1,
-            borderpad=6,
+    def build_aggregate_ecdf(
+        self,
+        panels: Sequence[PublicationPanel],
+        prepared: PreparedPublication,
+        aggregates: Mapping[str, Mapping[str, np.ndarray]],
+        *,
+        budget: int = 100_000,
+        families: Mapping[str, Sequence[int]] | None = None,
+    ) -> tuple[go.Figure, dict[int, list[float]]]:
+        """Render prepared equal-function aggregates."""
+        if not panels:
+            raise ValueError("An aggregate ECDF requires at least one function")
+        target_arrays = prepared.targets
+        groups = families or {"All selected functions": tuple(panel.problem_id for panel in panels)}
+        titles = (
+            [f"{_SHORT_FAMILIES.get(name, name)} ({len(ids)})" for name, ids in groups.items()]
+            if len(groups) > 1
+            else [""]
         )
-    return figure, target_arrays
+        figure, columns = _figure(titles, columns=2, budget=budget, convergence=False)
+        grid = prepared.grid
+        for index, name in enumerate(groups):
+            row, col = divmod(index, columns)
+            for solver, values in aggregates[name].items():
+                figure.add_trace(
+                    _series(solver, grid, values, _style(solver), index == 0),
+                    row=row + 1,
+                    col=col + 1,
+                )
+        return figure, target_arrays
+
+    def build_compact_ecdf(
+        self,
+        panels: Mapping[str, Sequence[PublicationPanel]],
+        prepared: PreparedPublication,
+        aggregates: Mapping[str, Mapping[str, np.ndarray]],
+        *,
+        budget: int = 100_000,
+    ) -> tuple[go.Figure, dict[int, list[float]]]:
+        """Draw matched function averages with one set of shared targets and a shared legend."""
+        if not panels or any(not group for group in panels.values()):
+            raise ValueError("Each compact ECDF panel requires benchmark functions")
+        target_arrays = prepared.targets
+        grid = prepared.grid
+        by_panel = dict(aggregates)
+
+        labels = dict.fromkeys(solver for panel in by_panel.values() for solver in panel)
+        conditions = dict.fromkeys(
+            solver.split(" · ", 1)[1] for solver in labels if " · " in solver
+        )
+        palette = ("#0072B2", "#B85C00", "#117733", "#AA4499", "#6A5ACD", "#8C564B")
+        colors = {
+            condition: palette[index % len(palette)] for index, condition in enumerate(conditions)
+        }
+        noise_levels = sorted(
+            (condition for condition in conditions if condition.startswith("σ = ")),
+            key=lambda condition: float(condition.removeprefix("σ = ")),
+        )
+        noise_legend = len(noise_levels) == len(conditions) and bool(noise_levels)
+        noise_labels = {
+            condition: "σ=" + condition.removeprefix("σ = ") for condition in noise_levels
+        }
+        if noise_legend:
+            noise_palette = (0, 0.05, 0.1, 0.2, 1, 2, 10)
+            level_colors = dict(zip(noise_palette, (*palette, "#CC6677"), strict=True))
+            for condition in noise_levels:
+                level = float(condition.removeprefix("σ = "))
+                colors[condition] = level_colors.get(level, colors[condition])
+        styles = {}
+        for solver in labels:
+            role, separator, condition = solver.partition(" · ")
+            key = _series_key(role)
+            if separator and key in {*_BASELINES, "champion"}:
+                dash = _SERIES_STYLE[key][2] if key in _BASELINES else "solid"
+                styles[solver] = dict(
+                    color=colors[condition], dash=dash, width=1.4 if key in _BASELINES else 2.6
+                )
+            else:
+                styles[solver] = _style(solver)
+        width = max(1340 if noise_legend else 620, _STYLE.panel_width * min(2, len(panels)))
+        role_samples = {
+            solver.partition(" · ")[0]: styles[solver]["dash"]
+            for solver in labels
+            if " · " in solver
+        }
+        legend_labels = (
+            (*noise_labels.values(), *role_samples)
+            if noise_legend
+            else tuple(map(_display_name, labels))
+        )
+        legend_rows = (
+            1
+            if noise_legend
+            else max(1, ceil(sum(40 + len(label) * 8 for label in legend_labels) / (width - 120)))
+        )
+        figure, columns = _figure(
+            tuple(by_panel),
+            columns=2,
+            budget=budget,
+            convergence=False,
+            legend_rows=legend_rows,
+            legend_font_size=12 if noise_legend else None,
+            minimum_width=1340 if noise_legend else 620,
+            show_legend=not noise_legend,
+        )
+        seen = set()
+        for index, curves in enumerate(by_panel.values()):
+            row, col = divmod(index, columns)
+            for solver, values in curves.items():
+                figure.add_trace(
+                    _series(
+                        solver,
+                        grid,
+                        values,
+                        styles[solver],
+                        not noise_legend and solver not in seen,
+                    ),
+                    row=row + 1,
+                    col=col + 1,
+                )
+                seen.add(solver)
+        if noise_legend:
+            plot_height = figure.layout.height - figure.layout.margin.t - figure.layout.margin.b
+            figure.add_annotation(
+                text=_noise_legend_text(noise_levels, noise_labels, colors, role_samples),
+                xref="paper",
+                yref="paper",
+                x=0.5,
+                y=-_STYLE.legend_offset / plot_height,
+                xanchor="center",
+                yanchor="top",
+                showarrow=False,
+                font=dict(family=FONT_FAMILY, size=12, color=_STYLE.text_color),
+                bgcolor="rgba(255,255,255,0.95)",
+                bordercolor="#E2E8F0",
+                borderwidth=1,
+                borderpad=6,
+            )
+        return figure, target_arrays

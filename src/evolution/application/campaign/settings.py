@@ -61,23 +61,35 @@ class CampaignSettings(BaseModel):
     # Derived dot-access properties:
     @property
     def problem_ids(self) -> list[int]:
-        return [t.id for t in self.problem_targets]
+        if self.problem_targets:
+            return [target.id for target in self.problem_targets]
+        return sorted({condition.problem_id for condition in self.matrix_conditions})
 
     @property
     def dimensions(self) -> list[int]:
-        return sorted({d for t in self.problem_targets for d in t.dimensions})
+        if self.problem_targets:
+            return sorted({dim for target in self.problem_targets for dim in target.dimensions})
+        return sorted({condition.dim for condition in self.matrix_conditions})
 
     @property
     def noise_stds(self) -> list[float]:
-        return [c.std for c in self.noise_conditions]
+        if self.noise_conditions:
+            return [condition.std for condition in self.noise_conditions]
+        return list(dict.fromkeys(condition.noise_std for condition in self.matrix_conditions))
 
     @property
     def synthesis_mode_names(self) -> list[str]:
-        return [m.mode.value for m in self.synthesis_modes]
+        if self.synthesis_modes:
+            return [mode.mode.value for mode in self.synthesis_modes]
+        return list(dict.fromkeys(condition.mode.value for condition in self.matrix_conditions))
 
     @property
     def prompt_strategies(self) -> list[PromptStrategy]:
-        all_s = {s for m in self.synthesis_modes for s in m.strategies}
+        all_s = (
+            {strategy for mode in self.synthesis_modes for strategy in mode.strategies}
+            if self.synthesis_modes
+            else {condition.strategy for condition in self.matrix_conditions}
+        )
         return sorted(all_s, key=lambda strategy: strategy.value)
 
     def synthesis_settings(self, *, iterations: int) -> SynthesisSettings:

@@ -19,15 +19,11 @@ analysis/
 │   └── visualizations.py          # Existing figure and snapshot inventory
 ├── publication/
 │   ├── figures.ipynb
-│   ├── figures.py                 # Validated figure export orchestration
-│   ├── plan.py                    # Frozen comparison selections and policies
-│   ├── compact_plan.py           # Discovery-driven compact selections
 │   ├── data.py                    # Champion, provenance and trace validation
+│   ├── plan.py                    # Authoritative publication comparisons
+│   ├── analysis.py                # Shared numerical curve preparation
 │   ├── render.py                  # Plotly presentation
-│   ├── curves.py                  # Shared numerical curve preparation
-│   ├── curve_export.py            # Numerical curve artifact export
-│   ├── evidence.py               # Publication provenance and failure evidence
-│   └── labels.py                 # Canonical display labels
+│   └── exporter.py                # Workflow and artifact export
 └── synthesis/
     └── synthesis_generations.ipynb
 ```
@@ -36,15 +32,23 @@ analysis/
 
 - `benchmark/06_convergence_ecdf_and_ablations.ipynb` uses the neighboring
   `benchmark/plotting/` package for benchmark figures and exports.
-- `publication/figures.ipynb` calls
-  `publication.figures.export_publication_figures` and
-  `publication.curve_export.export_publication_curves`.
+- `publication/figures.ipynb` uses `PublicationExporter.export_all()` for the
+  complete compact publication workflow, or `export_curves()` to reconstruct
+  numerical data from an existing manifest.
 - `inventory/inventory.ipynb` calls `inventory.workflow.export_inventory`.
 - `synthesis/synthesis_generations.ipynb` summarizes recorded synthesis
   generations.
 - `benchmark/audit_observed.py` supports the repository-level audit notebook.
 
-Publication figure selection, validation, curve preparation, rendering, numerical
-export, and publication evidence live in `publication/`. The general study
-inventory lives separately in `inventory/`. Saved result directories and notebook
-outputs are retained; changing analysis code does not regenerate them automatically.
+Publication data validation, planning, calculation, rendering, and artifact export
+live in `publication/`. `PublicationExporter` coordinates these components. The
+general study inventory lives separately in `inventory/`. Saved result directories
+and notebook outputs are retained; changing analysis code does not regenerate them
+automatically.
+
+The publication flow is `PublicationData` → `PublicationPlanner` →
+`PublicationAnalysis` → `FigureRenderer` → `PublicationExporter` artifact writes.
+`export_all()` builds the current compact plan, its supplementary figures, the
+inventory and provenance outputs, and the numerical curve archive. `export_figures()`
+omits only the numerical archive; `export_curves()` can rebuild that archive from an
+existing manifest without loading current champions.

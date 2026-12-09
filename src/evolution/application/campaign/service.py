@@ -3,6 +3,7 @@ from collections.abc import Callable, Sequence
 from pydantic import validate_call
 
 from evolution.application.campaign.conditions import (
+    MatrixCondition,
     NoiseConditionConfig,
     ProblemTarget,
     SynthesisModeConfig,
@@ -47,9 +48,9 @@ class SynthesisCampaign:
         self,
         *,
         model: ModelSelection,
-        problem_targets: list[ProblemTarget],
-        noise_conditions: list[NoiseConditionConfig],
-        synthesis_modes: list[SynthesisModeConfig],
+        problem_targets: list[ProblemTarget] | None = None,
+        noise_conditions: list[NoiseConditionConfig] | None = None,
+        synthesis_modes: list[SynthesisModeConfig] | None = None,
         iterations: int,
         budget: int,
         timeout_seconds: float,
@@ -57,6 +58,7 @@ class SynthesisCampaign:
         auto_resume: bool,
         skip_completed: bool,
         retry_failed_synthesis: bool,
+        matrix_conditions: list[MatrixCondition] | None = None,
         verbose: bool = True,
         recover: bool = False,
         rerun_experiment_ids: Sequence[int] = (),
@@ -72,9 +74,10 @@ class SynthesisCampaign:
             with self.logger.operation("synthesis campaign"):
                 self.logger.verbose = verbose
                 config = CampaignSettings(
-                    problem_targets=problem_targets,
-                    noise_conditions=noise_conditions,
-                    synthesis_modes=synthesis_modes,
+                    problem_targets=problem_targets or [],
+                    noise_conditions=noise_conditions or [],
+                    synthesis_modes=synthesis_modes or [],
+                    matrix_conditions=matrix_conditions or [],
                     iterations=iterations,
                     budget=budget,
                     timeout_seconds=timeout_seconds,
