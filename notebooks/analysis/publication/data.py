@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from notebooks.analysis.publication.analysis import DEFAULT_BUDGET
 
 from benchmark.application.select_champions import ChampionSelectionService
 from benchmark.domain.benchmark_results import executed_trial_count
@@ -20,9 +21,9 @@ from benchmark.domain.trial_schedule import matching_trial_indices
 from benchmark.domain.vos import RunTrace
 from benchmark.infra.io.trace_repository import IOHTraceReader
 
-BUDGET = 100_000
 SCHEDULE = tuple((instance, 42 + instance) for instance in range(2, 22))
 BASELINES = frozenset({"cmaes", "de", "pso"})
+_ConditionKey = tuple[str, int, int, float, str, str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,9 +45,9 @@ class PublicationData:
 
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
-        self.trace_root = self.root / "results/ioh_traces"
-        self.champions: dict[tuple, dict] = {}
-        self.noise_models: dict[object, object] = {}
+        self._trace_root = self.root / "results/ioh_traces"
+        self._champions: dict[tuple, dict] = {}
+        self._noise_models: dict[object, object] = {}
         self._champions_loaded = False
         self._loaded: dict[tuple, VerifiedSeries] = {}
 
@@ -66,9 +67,9 @@ class PublicationData:
                 """,
                 db,
             )
-        self.noise_models = dict(zip(candidates["iteration_id"], candidates["noise_model"]))
+        self._noise_models = dict(zip(candidates["iteration_id"], candidates["noise_model"]))
         catalog = ChampionSelectionService.select_candidates(candidates)
-        self.champions = {
+        self._champions = {
             (
                 c["llm_name"],
                 c["problem_id"],
@@ -103,12 +104,86 @@ class PublicationData:
 
     def discover(self) -> "Discovery":
         """Validate saved provenance and return eligible and excluded conditions."""
-        return discover_conditions(self)
+        self._load_champions()
+        champion_modes = {
+            (
+                model,
+                problem,
+                dimension,
+                noise,
+                strategy,
+                champion["experiment_id"],
+                champion["iteration_id"],
+            ): mode
+            for (
+                model,
+                problem,
+                dimension,
+                noise,
+                mode,
+                strategy,
+            ), champion in self._champions.items()
+        }
+        candidates: dict[_ConditionKey, list[Path]] = {}
+        excluded: list[dict[str, object]] = []
+        for path in sorted(self._trace_root.rglob("provenance.json")):
+            relative = path.relative_to(self.root).as_posix()
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(record, dict):
+                    raise ValueError("Provenance must be a JSON object")
+                key = self._identity(record, champion_modes)
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                excluded.append({"provenance_path": relative, "reason": str(error)})
+                continue
+            candidates.setdefault(key, []).append(path)
+
+        eligible = []
+        for key, paths in sorted(candidates.items()):
+            try:
+                series = self.load(*key)
+            except ValueError as error:
+                cause = error.__cause__
+                for path in paths:
+                    record = json.loads(path.read_text(encoding="utf-8"))
+                    details = {
+                        "model": key[0],
+                        "problem_id": key[1],
+                        "dimension": key[2],
+                        "noise_std": key[3],
+                        "mode": key[4],
+                        "strategy": key[5],
+                        "experiment_id": record.get("experiment_id"),
+                        "iteration_id": record.get("iteration_id"),
+                        "execution_contract": record.get("candidate_execution_contract"),
+                        "execution_timeouts": sorted(
+                            {
+                                timeout
+                                for trial in record.get("trial_records", [])
+                                if isinstance(trial, dict)
+                                and (timeout := trial.get("execution_timeout_seconds")) is not None
+                            }
+                        ),
+                        "provenance_path": path.relative_to(self.root).as_posix(),
+                        "reason": str(error),
+                    }
+                    if isinstance(cause, TraceAlignmentError):
+                        details.update(cause.findings)
+                    excluded.append(details)
+                continue
+            eligible.append(DiscoveredCondition(*key, series.metadata))
+            for path in paths:
+                relative = path.relative_to(self.root).as_posix()
+                if relative != series.metadata["provenance_path"]:
+                    excluded.append(
+                        {"provenance_path": relative, "reason": "Not the uniquely validated source"}
+                    )
+        return Discovery(tuple(eligible), tuple(excluded))
 
     def load_from_manifest(self, source: Mapping[str, object]) -> VerifiedSeries:
         """Reconstruct the exact recorded champion and trials selected by a manifest row."""
         path = (self.root / str(source["provenance_path"])).resolve()
-        if not path.is_relative_to(self.trace_root):
+        if not path.is_relative_to(self._trace_root):
             raise ValueError(f"Unexpected provenance path: {path}")
         record = json.loads(path.read_text(encoding="utf-8"))
         expected = {
@@ -143,7 +218,7 @@ class PublicationData:
         }
         if set(by_identity) != set(schedule) or len(indices) != source["trial_count"]:
             raise ValueError(f"Recorded schedules changed since export: {path}")
-        runs, paths = _aligned_runs(
+        runs, paths = self._aligned_runs(
             path.parent, record, indices, source["problem_id"], source["dimension"]
         )
         trace_paths = {str(item.relative_to(self.root)) for item in paths}
@@ -185,9 +260,361 @@ class PublicationData:
                 """
             ).fetchall()
 
+    def inventory_records(
+        self, discovery: "Discovery"
+    ) -> tuple[list[dict], list[dict], list[dict]]:
+        """Prepare coverage, model totals, and failure records for artifact serialization."""
+        condition_fields = ("model", "problem_id", "dimension", "noise_std", "mode", "strategy")
+        eligible = {
+            tuple(getattr(item, field) for field in condition_fields): item.metadata
+            for item in discovery.eligible
+            if not item.is_reference
+        }
+        counts: dict[str, Counter] = {}
+        coverage_rows = []
+        for *key, runs, candidates in self.get_inventory():
+            model = key[0]
+            if not model or "deepseek" in model.lower():
+                continue
+            bucket = counts.setdefault(model, Counter())
+            condition = tuple(key)
+            metadata = eligible.get(condition, {})
+            values = dict(
+                synthesis_runs=runs,
+                recorded_candidates=candidates,
+                selected_champions=int(self.has_selected_champion(condition)),
+                eligible_champions=int(bool(metadata)),
+                benchmark_trials=metadata.get("trial_count", 0),
+                failed_trials=metadata.get("terminal_failure_count", 0),
+            )
+            bucket.update(values)
+            coverage_rows.append(dict(zip(condition_fields, key)) | values)
+        failures = self.get_failures(discovery)
+        for row in failures:
+            if not row["eligible_condition"] and row["model"] in counts:
+                counts[row["model"]]["failed_trials_excluded"] += 1
+        inventory_rows = [
+            {"model": model, "failed_trials_excluded": 0, **counts[model]}
+            for model in sorted(counts)
+        ]
+        return coverage_rows, inventory_rows, failures
+
+    def has_selected_champion(self, condition: tuple) -> bool:
+        """Check whether current champion selection includes one synthesis condition."""
+        self._load_champions()
+        return condition in self._champions
+
+    def prepare_figure(self, spec):
+        """Load a planned selection and return its panels with validated provenance evidence."""
+        from notebooks.analysis.publication.analysis import PublicationPanel
+
+        panels = []
+        evidence = []
+        for problem in spec.problem_ids:
+            settings = defaultdict(dict)
+            trial_sources = defaultdict(dict)
+            for item in spec.series:
+                result = self.load(
+                    item.model or item.strategy,
+                    problem,
+                    item.dimension,
+                    item.noise_std,
+                    item.mode or "explicit",
+                    item.strategy,
+                )
+                settings[item.dimension, item.noise_std][item.label] = result.runs
+                trial_sources[item.dimension, item.noise_std][item.label] = (
+                    result.metadata["provenance_path"],
+                    result.metadata["trial_schedule"],
+                )
+                evidence.append(
+                    {
+                        **result.metadata,
+                        "label": item.label,
+                        "model": item.model or item.strategy,
+                        "problem_id": problem,
+                        "dimension": item.dimension,
+                        "noise_std": item.noise_std,
+                        "mode": item.mode,
+                        "strategy": item.strategy,
+                        "trial_count": len(result.runs),
+                        "classical": item.model is None,
+                    }
+                )
+            for (dimension, noise), curves in settings.items():
+                label = f"{dimension}D · σ={noise:g}" if len(settings) > 1 else ""
+                panels.append(
+                    PublicationPanel(
+                        problem,
+                        label,
+                        curves,
+                        noise_std=noise,
+                        trial_sources=trial_sources[dimension, noise],
+                    )
+                )
+
+        if spec.strict_timeout:
+            for classical in (False, True):
+                records = [item for item in evidence if item["classical"] == classical]
+                contracts = {item.get("execution_contract") for item in records}
+                timeouts = {item.get("timeout_seconds") for item in records}
+                if (
+                    len(contracts - {None, "", "unknown"}) > 1
+                    or len(timeouts - {None, "", "unknown"}) > 1
+                ):
+                    raise ValueError(
+                        "Selected traces have conflicting recorded execution constraints."
+                    )
+                if not classical and (
+                    len(contracts) != 1
+                    or len(timeouts) != 1
+                    or contracts & {None, "", "unknown"}
+                    or timeouts & {None, "", "unknown"}
+                ):
+                    raise ValueError(
+                        "A generated champion lacks matching recorded execution constraints."
+                    )
+        return panels, evidence
+
     def get_failures(self, discovery: "Discovery") -> list[dict]:
         """Return terminal failures, preserving eligible and excluded condition scope."""
-        return _failure_rows(self.root, discovery)
+        eligible = {item.metadata["provenance_path"]: item for item in discovery.eligible}
+        sources = set(eligible) | {item["provenance_path"] for item in discovery.excluded}
+        rows = []
+        for source in sorted(sources):
+            try:
+                record = json.loads((self.root / source).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(record, dict) or "model" not in record:
+                continue
+            if record.get("evaluation_kind") != "native" or "deepseek" in record["model"].lower():
+                continue
+            condition = eligible.get(source)
+            trials = record.get("trial_records") or []
+            runtimes = record.get("runtimes") or []
+            terminal_count = executed_trial_count(record)
+            for i, error in enumerate((record.get("clean_errors") or [])[:terminal_count]):
+                trial = trials[i] if i < len(trials) and isinstance(trials[i], dict) else {}
+                if not trial.get("error_type") and (
+                    not isinstance(error, (int, float)) or math.isfinite(error)
+                ):
+                    continue
+                identities = record.get("instance_ids") or []
+                seeds = record.get("trial_seeds") or []
+                if i >= min(len(identities), len(seeds)):
+                    continue
+                if condition and [identities[i], seeds[i]] not in [
+                    list(pair) for pair in condition.metadata["trial_schedule"]
+                ]:
+                    continue
+                evaluations = record.get("evaluations_used") or []
+                evals = evaluations[i] if i < len(evaluations) else None
+                rows.append(
+                    dict(
+                        model=record["model"],
+                        problem_id=record.get("problem_id"),
+                        dimension=record.get("dim"),
+                        noise_std=record.get("noise_std"),
+                        mode=condition.mode if condition else record.get("mode"),
+                        strategy=record.get("strategy"),
+                        champion_experiment_id=record.get("experiment_id"),
+                        champion_iteration_id=record.get("iteration_id"),
+                        algorithm_name=record.get("algorithm_name"),
+                        instance_id=identities[i],
+                        seed=seeds[i],
+                        runtime_seconds=runtimes[i] if i < len(runtimes) else None,
+                        timeout_seconds=trial.get(
+                            "execution_timeout_seconds", record.get("trial_timeout_seconds")
+                        ),
+                        evaluations_used=evals,
+                        error_type=trial.get("error_type"),
+                        error_message=trial.get("error_message")
+                        or "Nonfinite terminal clean error",
+                        trace_availability=(
+                            "none (zero evaluations)"
+                            if evals == 0
+                            else "validated"
+                            if condition
+                            else "unverified (excluded condition)"
+                        ),
+                        eligible_condition=condition is not None,
+                        provenance_path=source,
+                    )
+                )
+        return rows
+
+    @staticmethod
+    def _identity(
+        record: dict, champion_modes: Mapping[tuple[object, ...], str]
+    ) -> "_ConditionKey":
+        problem = int(record["problem_id"])
+        dimension = int(record["dim"])
+        noise = float(record["noise_std"])
+        if "baseline" in record:
+            baseline = record["baseline"]
+            if baseline not in BASELINES:
+                raise ValueError(f"Unsupported reference optimizer: {baseline!r}")
+            return baseline, problem, dimension, noise, "explicit", baseline
+        if record.get("evaluation_kind") != "native":
+            raise ValueError("Record is outside the native benchmark scope")
+        model = record["model"]
+        strategy = record["strategy"]
+        identity = (
+            model,
+            problem,
+            dimension,
+            noise,
+            strategy,
+            record.get("experiment_id"),
+            record.get("iteration_id"),
+        )
+        mode = champion_modes.get(identity)
+        if mode is None:
+            raise ValueError("Benchmark does not identify a current selected champion")
+        if record.get("mode") not in (None, mode):
+            raise ValueError("Recorded mode disagrees with the selected champion")
+        return model, problem, dimension, noise, mode, strategy
+
+    def _aligned_runs(
+        self,
+        folder: Path,
+        record: dict,
+        indices: set[int],
+        problem_id: int,
+        dimension: int,
+        *,
+        alignment: dict | None = None,
+    ) -> tuple[list[RunTrace], list[Path]]:
+        """Align IOH runs to terminal provenance using trace indices or ordered instances."""
+        found: dict[int, RunTrace] = {}
+        sources: list[Path] = []
+        explicit = {}
+        terminal_records = record.get("trial_records", [])
+        for i, trial in enumerate(terminal_records):
+            trace_index = trial.get("trace_run_index")
+            if trace_index is not None:
+                if trace_index in explicit:
+                    raise ValueError(f"Duplicate trace run index in {folder}")
+                explicit[trace_index] = i
+        by_instance: dict[int, deque[int]] = defaultdict(deque)
+        explicit_records = set(explicit.values())
+        for i, (instance, used) in enumerate(
+            zip(record["instance_ids"], record["evaluations_used"])
+        ):
+            if used > 0 and i not in explicit_records and i < executed_trial_count(record):
+                by_instance[instance].append(i)
+        logged_runs = []
+        for metadata_path in sorted(folder.glob("IOHprofiler*.json")):
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            if metadata["function_id"] != problem_id:
+                continue
+            for scenario in metadata["scenarios"]:
+                if scenario["dimension"] != dimension:
+                    continue
+                dat_path = (folder / scenario["path"]).resolve()
+                if not dat_path.is_relative_to(folder.resolve()):
+                    raise ValueError(f"Unsafe trace path: {dat_path}")
+                parsed = IOHTraceReader.parse_dat_file(dat_path)
+                logged = [row for row in scenario["runs"] if row["evals"] > 0]
+                if len(parsed) != len(logged):
+                    raise ValueError(f"Trace and IOH run metadata disagree in {dat_path}")
+                sources.extend((metadata_path, dat_path))
+                logged_runs.extend((info, run, dat_path) for info, run in zip(logged, parsed))
+        expected_traces = Counter(
+            instance
+            for instance, used in zip(
+                record["instance_ids"][: executed_trial_count(record)], record["evaluations_used"]
+            )
+            if used > 0
+        )
+        observed_traces = Counter(info["instance"] for info, _, _ in logged_runs)
+        if explicit and expected_traces != observed_traces:
+            # A selected rerun can append complete attempts and persist absolute
+            # indices for its current schedule. Only use those recorded indices.
+            index_by_trial = {i: j for j, i in explicit.items()}
+            selected_traces = {i for i in indices if record["evaluations_used"][i] > 0}
+            recoverable = len(sources) == 2 and selected_traces <= explicit_records
+            for i in selected_traces:
+                trial = terminal_records[i]
+                j = index_by_trial.get(i)
+                instance = record["instance_ids"][i]
+                used = record["evaluations_used"][i]
+                recoverable = recoverable and (
+                    type(j) is int
+                    and 0 <= j < len(logged_runs)
+                    and trial.get("instance_id") == instance
+                    and trial.get("seed") == record["trial_seeds"][i]
+                    and trial.get("evaluations_used") == used
+                    and logged_runs[j][0]["instance"] == instance
+                    and logged_runs[j][0]["evals"] == used
+                    and len(logged_runs[j][1].evaluations) > 0
+                    and max(logged_runs[j][1].evaluations) <= used
+                )
+            if recoverable:
+                if alignment is not None:
+                    alignment["trace_recovery"] = {
+                        "ioh_trace_count": len(logged_runs),
+                        "selected_trace_indices": {
+                            i: index_by_trial[i] for i in sorted(selected_traces)
+                        },
+                        "policy": "Absolute provenance indices matched to IOH instance and evaluations",
+                    }
+                logged_runs = [
+                    (j, logged_runs[j]) for j in sorted(index_by_trial[i] for i in selected_traces)
+                ]
+            else:
+                logged_runs = list(enumerate(logged_runs))
+            missing_instances = list((expected_traces - observed_traces).elements())
+            if not recoverable:
+                raise TraceAlignmentError(
+                    folder,
+                    {
+                        "scheduled_trial_count": len(indices),
+                        "provenance_trace_count": expected_traces.total(),
+                        "ioh_trace_count": len(logged_runs),
+                        "missing_instance_ids": missing_instances,
+                        "extra_instance_ids": list((observed_traces - expected_traces).elements()),
+                        "missing_scheduled_trials": [
+                            [record["instance_ids"][i], record["trial_seeds"][i]]
+                            for i in sorted(indices)
+                            if record["instance_ids"][i] in missing_instances
+                            and record["evaluations_used"][i] > 0
+                        ],
+                    },
+                )
+        else:
+            logged_runs = list(enumerate(logged_runs))
+        for j, (info, run, dat_path) in logged_runs:
+            instance = info["instance"]
+            i = explicit.get(j)
+            if i is None:
+                candidates = by_instance[instance]
+                if not candidates:
+                    continue
+                i = candidates.popleft()
+            if i not in indices:
+                continue
+            if i in found or instance != record["instance_ids"][i]:
+                raise ValueError(f"Duplicate or misaligned trial trace in {dat_path}")
+            if not np.all(np.isfinite(run.evaluations)) or not np.all(
+                np.isfinite(run.raw_objectives)
+            ):
+                raise ValueError(f"Nonfinite trace observation in {dat_path}")
+            found[i] = run
+        for i in indices - found.keys():
+            if record["evaluations_used"][i] == 0 and record["clean_errors"][i] == float("inf"):
+                found[i] = RunTrace(
+                    evaluations=np.array([], dtype=float), raw_objectives=np.array([], dtype=float)
+                )
+        if indices != found.keys():
+            missing = [
+                (record["instance_ids"][i], record["trial_seeds"][i])
+                for i in sorted(indices - found.keys())
+            ]
+            raise ValueError(f"Missing traces for scheduled trials {missing}")
+        ordered = sorted(indices, key=lambda i: record["instance_ids"][i])
+        return [found[i] for i in ordered], sources
 
     def _load(
         self,
@@ -198,21 +625,23 @@ class PublicationData:
         mode: str,
         strategy: str,
     ) -> VerifiedSeries:
-        parent = self.trace_root / f"{dimension}D" / f"std_{noise_std}" / f"f{problem_id}"
+        parent = self._trace_root / f"{dimension}D" / f"std_{noise_std}" / f"f{problem_id}"
         baseline = model in BASELINES
         champion = None
         code_hash = None
         noise_model = "none" if noise_std == 0 else "heteroscedastic"
         if not baseline:
             self._load_champions()
-            champion = self.champions.get((model, problem_id, dimension, noise_std, mode, strategy))
+            champion = self._champions.get(
+                (model, problem_id, dimension, noise_std, mode, strategy)
+            )
             if champion is None:
                 raise ValueError("No selected champion")
             code = self.root / champion["code_path"]
             code_hash = hashlib.sha256(
                 code.read_text(encoding="utf-8").strip().encode()
             ).hexdigest()
-            recorded = self.noise_models[champion["iteration_id"]]
+            recorded = self._noise_models[champion["iteration_id"]]
             if noise_std > 0 and recorded != noise_model:
                 raise ValueError(
                     f"Synthesis noise model was {recorded!r}, expected {noise_model!r}"
@@ -257,7 +686,7 @@ class PublicationData:
                 provenance=record,
                 expected_code_hash=code_hash,
                 expected_trials=len(SCHEDULE),
-                expected_budget=BUDGET,
+                expected_budget=DEFAULT_BUDGET,
                 trial_schedule=SCHEDULE,
             )
             if status.status != "COMPLETED":
@@ -277,7 +706,7 @@ class PublicationData:
         ):
             raise ValueError(f"Duplicate selected trial identity in {path}")
         alignment = {}
-        runs, source_files = _aligned_runs(
+        runs, source_files = self._aligned_runs(
             path.parent, record, set(indices), problem_id, dimension, alignment=alignment
         )
         timeout_values = [
@@ -356,142 +785,6 @@ class PublicationData:
         return VerifiedSeries(runs, metadata)
 
 
-def _aligned_runs(
-    folder: Path,
-    record: dict,
-    indices: set[int],
-    problem_id: int,
-    dimension: int,
-    *,
-    alignment: dict | None = None,
-) -> tuple[list[RunTrace], list[Path]]:
-    """Align IOH runs to terminal provenance using trace indices or ordered instances."""
-    found: dict[int, RunTrace] = {}
-    sources: list[Path] = []
-    explicit = {}
-    terminal_records = record.get("trial_records", [])
-    for i, trial in enumerate(terminal_records):
-        trace_index = trial.get("trace_run_index")
-        if trace_index is not None:
-            if trace_index in explicit:
-                raise ValueError(f"Duplicate trace run index in {folder}")
-            explicit[trace_index] = i
-    by_instance: dict[int, deque[int]] = defaultdict(deque)
-    explicit_records = set(explicit.values())
-    for i, (instance, used) in enumerate(zip(record["instance_ids"], record["evaluations_used"])):
-        if used > 0 and i not in explicit_records and i < executed_trial_count(record):
-            by_instance[instance].append(i)
-    logged_runs = []
-    for metadata_path in sorted(folder.glob("IOHprofiler*.json")):
-        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-        if metadata["function_id"] != problem_id:
-            continue
-        for scenario in metadata["scenarios"]:
-            if scenario["dimension"] != dimension:
-                continue
-            dat_path = (folder / scenario["path"]).resolve()
-            if not dat_path.is_relative_to(folder.resolve()):
-                raise ValueError(f"Unsafe trace path: {dat_path}")
-            parsed = IOHTraceReader.parse_dat_file(dat_path)
-            logged = [row for row in scenario["runs"] if row["evals"] > 0]
-            if len(parsed) != len(logged):
-                raise ValueError(f"Trace and IOH run metadata disagree in {dat_path}")
-            sources.extend((metadata_path, dat_path))
-            logged_runs.extend((info, run, dat_path) for info, run in zip(logged, parsed))
-    expected_traces = Counter(
-        instance
-        for instance, used in zip(
-            record["instance_ids"][: executed_trial_count(record)], record["evaluations_used"]
-        )
-        if used > 0
-    )
-    observed_traces = Counter(info["instance"] for info, _, _ in logged_runs)
-    if explicit and expected_traces != observed_traces:
-        # A selected rerun can append complete attempts and persist absolute
-        # indices for its current schedule. Only use those recorded indices.
-        index_by_trial = {i: j for j, i in explicit.items()}
-        selected_traces = {i for i in indices if record["evaluations_used"][i] > 0}
-        recoverable = len(sources) == 2 and selected_traces <= explicit_records
-        for i in selected_traces:
-            trial = terminal_records[i]
-            j = index_by_trial.get(i)
-            instance = record["instance_ids"][i]
-            used = record["evaluations_used"][i]
-            recoverable = recoverable and (
-                type(j) is int
-                and 0 <= j < len(logged_runs)
-                and trial.get("instance_id") == instance
-                and trial.get("seed") == record["trial_seeds"][i]
-                and trial.get("evaluations_used") == used
-                and logged_runs[j][0]["instance"] == instance
-                and logged_runs[j][0]["evals"] == used
-                and len(logged_runs[j][1].evaluations) > 0
-                and max(logged_runs[j][1].evaluations) <= used
-            )
-        if recoverable:
-            if alignment is not None:
-                alignment["trace_recovery"] = {
-                    "ioh_trace_count": len(logged_runs),
-                    "selected_trace_indices": {
-                        i: index_by_trial[i] for i in sorted(selected_traces)
-                    },
-                    "policy": "Absolute provenance indices matched to IOH instance and evaluations",
-                }
-            logged_runs = [
-                (j, logged_runs[j]) for j in sorted(index_by_trial[i] for i in selected_traces)
-            ]
-        else:
-            logged_runs = list(enumerate(logged_runs))
-        missing_instances = list((expected_traces - observed_traces).elements())
-        if not recoverable:
-            raise TraceAlignmentError(
-                folder,
-                {
-                    "scheduled_trial_count": len(indices),
-                    "provenance_trace_count": expected_traces.total(),
-                    "ioh_trace_count": len(logged_runs),
-                    "missing_instance_ids": missing_instances,
-                    "extra_instance_ids": list((observed_traces - expected_traces).elements()),
-                    "missing_scheduled_trials": [
-                        [record["instance_ids"][i], record["trial_seeds"][i]]
-                        for i in sorted(indices)
-                        if record["instance_ids"][i] in missing_instances
-                        and record["evaluations_used"][i] > 0
-                    ],
-                },
-            )
-    else:
-        logged_runs = list(enumerate(logged_runs))
-    for j, (info, run, dat_path) in logged_runs:
-        instance = info["instance"]
-        i = explicit.get(j)
-        if i is None:
-            candidates = by_instance[instance]
-            if not candidates:
-                continue
-            i = candidates.popleft()
-        if i not in indices:
-            continue
-        if i in found or instance != record["instance_ids"][i]:
-            raise ValueError(f"Duplicate or misaligned trial trace in {dat_path}")
-        if not np.all(np.isfinite(run.evaluations)) or not np.all(np.isfinite(run.raw_objectives)):
-            raise ValueError(f"Nonfinite trace observation in {dat_path}")
-        found[i] = run
-    for i in indices - found.keys():
-        if record["evaluations_used"][i] == 0 and record["clean_errors"][i] == float("inf"):
-            found[i] = RunTrace(
-                evaluations=np.array([], dtype=float), raw_objectives=np.array([], dtype=float)
-            )
-    if indices != found.keys():
-        missing = [
-            (record["instance_ids"][i], record["trial_seeds"][i])
-            for i in sorted(indices - found.keys())
-        ]
-        raise ValueError(f"Missing traces for scheduled trials {missing}")
-    ordered = sorted(indices, key=lambda i: record["instance_ids"][i])
-    return [found[i] for i in ordered], sources
-
-
 # Eligibility discovery for the same validated publication data.
 
 
@@ -514,184 +807,3 @@ class DiscoveredCondition:
 class Discovery:
     eligible: tuple[DiscoveredCondition, ...]
     excluded: tuple[dict[str, object], ...]
-
-
-_ConditionKey = tuple[str, int, int, float, str, str]
-
-
-def _identity(
-    record: dict,
-    champion_modes: Mapping[tuple[object, ...], str],
-) -> _ConditionKey:
-    problem = int(record["problem_id"])
-    dimension = int(record["dim"])
-    noise = float(record["noise_std"])
-    if "baseline" in record:
-        baseline = record["baseline"]
-        if baseline not in BASELINES:
-            raise ValueError(f"Unsupported reference optimizer: {baseline!r}")
-        return baseline, problem, dimension, noise, "explicit", baseline
-
-    if record.get("evaluation_kind") != "native":
-        raise ValueError("Record is outside the native benchmark scope")
-    model = record["model"]
-    strategy = record["strategy"]
-    champion_identity = (
-        model,
-        problem,
-        dimension,
-        noise,
-        strategy,
-        record.get("experiment_id"),
-        record.get("iteration_id"),
-    )
-    mode = champion_modes.get(champion_identity)
-    if mode is None:
-        raise ValueError("Benchmark does not identify a current selected champion")
-    if record.get("mode") not in (None, mode):
-        raise ValueError("Recorded mode disagrees with the selected champion")
-    return model, problem, dimension, noise, mode, strategy
-
-
-def discover_conditions(data: PublicationData) -> Discovery:
-    """Inventory saved conditions without changing the publication trial protocol.
-
-    Validation uses the existing publication budget, instance/seed schedule,
-    champion checks and trace alignment. Record rejected inputs alongside
-    eligible conditions so discovery and comparison scope remain auditable.
-    """
-    data._load_champions()
-    champion_modes = {
-        (
-            model,
-            problem,
-            dimension,
-            noise,
-            strategy,
-            champion["experiment_id"],
-            champion["iteration_id"],
-        ): mode
-        for (model, problem, dimension, noise, mode, strategy), champion in data.champions.items()
-    }
-    candidates: dict[_ConditionKey, list[Path]] = {}
-    excluded: list[dict[str, object]] = []
-    for path in sorted(data.trace_root.rglob("provenance.json")):
-        relative = path.relative_to(data.root).as_posix()
-        try:
-            record = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(record, dict):
-                raise ValueError("Provenance must be a JSON object")
-            key = _identity(record, champion_modes)
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            excluded.append({"provenance_path": relative, "reason": str(error)})
-            continue
-        candidates.setdefault(key, []).append(path)
-
-    eligible = []
-    for key, paths in sorted(candidates.items()):
-        try:
-            series = data.load(*key)
-        except ValueError as error:
-            cause = error.__cause__
-            for path in paths:
-                record = json.loads(path.read_text(encoding="utf-8"))
-                details = {
-                    "model": key[0],
-                    "problem_id": key[1],
-                    "dimension": key[2],
-                    "noise_std": key[3],
-                    "mode": key[4],
-                    "strategy": key[5],
-                    "experiment_id": record.get("experiment_id"),
-                    "iteration_id": record.get("iteration_id"),
-                    "execution_contract": record.get("candidate_execution_contract"),
-                    "execution_timeouts": sorted(
-                        {
-                            timeout
-                            for trial in record.get("trial_records", [])
-                            if isinstance(trial, dict)
-                            and (timeout := trial.get("execution_timeout_seconds")) is not None
-                        }
-                    ),
-                    "provenance_path": path.relative_to(data.root).as_posix(),
-                    "reason": str(error),
-                }
-                if isinstance(cause, TraceAlignmentError):
-                    details.update(cause.findings)
-                excluded.append(details)
-            continue
-        eligible.append(DiscoveredCondition(*key, series.metadata))
-        for path in paths:
-            relative = path.relative_to(data.root).as_posix()
-            if relative != series.metadata["provenance_path"]:
-                excluded.append(
-                    {"provenance_path": relative, "reason": "Not the uniquely validated source"}
-                )
-    return Discovery(tuple(eligible), tuple(excluded))
-
-
-def _failure_rows(root: Path, discovery: Discovery) -> list[dict]:
-    eligible = {item.metadata["provenance_path"]: item for item in discovery.eligible}
-    sources = set(eligible) | {item["provenance_path"] for item in discovery.excluded}
-    rows = []
-    for source in sorted(sources):
-        try:
-            record = json.loads((root / source).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(record, dict) or "model" not in record:
-            continue
-        if record.get("evaluation_kind") != "native" or "deepseek" in record["model"].lower():
-            continue
-        condition = eligible.get(source)
-        trials = record.get("trial_records") or []
-        runtimes = record.get("runtimes") or []
-        terminal_count = executed_trial_count(record)
-        for i, error in enumerate((record.get("clean_errors") or [])[:terminal_count]):
-            trial = trials[i] if i < len(trials) and isinstance(trials[i], dict) else {}
-            if not trial.get("error_type") and (
-                not isinstance(error, (int, float)) or math.isfinite(error)
-            ):
-                continue
-            identities = record.get("instance_ids") or []
-            seeds = record.get("trial_seeds") or []
-            if i >= min(len(identities), len(seeds)):
-                continue
-            if condition and [identities[i], seeds[i]] not in [
-                list(pair) for pair in condition.metadata["trial_schedule"]
-            ]:
-                continue
-            evaluations = record.get("evaluations_used") or []
-            evals = evaluations[i] if i < len(evaluations) else None
-            rows.append(
-                dict(
-                    model=record["model"],
-                    problem_id=record.get("problem_id"),
-                    dimension=record.get("dim"),
-                    noise_std=record.get("noise_std"),
-                    mode=condition.mode if condition else record.get("mode"),
-                    strategy=record.get("strategy"),
-                    champion_experiment_id=record.get("experiment_id"),
-                    champion_iteration_id=record.get("iteration_id"),
-                    algorithm_name=record.get("algorithm_name"),
-                    instance_id=identities[i],
-                    seed=seeds[i],
-                    runtime_seconds=runtimes[i] if i < len(runtimes) else None,
-                    timeout_seconds=trial.get(
-                        "execution_timeout_seconds", record.get("trial_timeout_seconds")
-                    ),
-                    evaluations_used=evals,
-                    error_type=trial.get("error_type"),
-                    error_message=trial.get("error_message") or "Nonfinite terminal clean error",
-                    trace_availability=(
-                        "none (zero evaluations)"
-                        if evals == 0
-                        else "validated"
-                        if condition
-                        else "unverified (excluded condition)"
-                    ),
-                    eligible_condition=condition is not None,
-                    provenance_path=source,
-                )
-            )
-    return rows

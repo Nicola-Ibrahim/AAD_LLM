@@ -117,7 +117,6 @@ def _baselines(dimension: int = 10, noise_std: float = 0.2) -> tuple[SeriesSpec,
 
 
 # Frozen comparison plan and optional discovery-driven extensions.
-PLAN_VERSION = "v2"
 FAMILY_FOLDER = "08_function_families"
 _MODELS = (
     ("qwen14", QWEN14, "Qwen2.5-Coder-14B"),
@@ -281,61 +280,6 @@ def family_panels(spec: FigureSpec) -> dict[str, tuple[int, ...]] | None:
     if spec.folder == FAMILY_FOLDER:
         return {label: problems for _, label, problems in FAMILIES}
     return None
-
-
-def comparison_plan(discovery: Discovery | None = None) -> tuple[FigureSpec, ...]:
-    """Return the declared figures and extend the Luna f8 profiles where validated."""
-    specs = (*_model_comparisons(), *_within_models(), *_suite("explicit"), *_suite("implicit"))
-    if discovery is not None:
-        template = next(
-            spec
-            for spec in specs
-            if spec.folder == "05_noise_conditions" and spec.slug == "luna_f08"
-        )
-        references = {
-            (item.model, item.dimension, item.noise_std)
-            for item in discovery.eligible
-            if item.problem_id == 8 and item.is_reference
-        }
-        profiles = []
-        for dim in (10, 50):
-            for mode in ("explicit", "implicit"):
-                levels = sorted(
-                    {
-                        item.noise_std
-                        for item in discovery.eligible
-                        if item.model == LUNA
-                        and item.problem_id == 8
-                        and item.dimension == dim
-                        and item.mode == mode
-                        and item.strategy == "baseline"
-                    }
-                )
-                if len(levels) < 2:
-                    continue
-                series = tuple(
-                    item
-                    for noise in levels
-                    for item in (
-                        SeriesSpec("GPT-6 Luna", LUNA, mode, "baseline", dim, noise),
-                        *(
-                            ref
-                            for ref in _baselines(dim, noise)
-                            if (ref.strategy, dim, noise) in references
-                        ),
-                    )
-                )
-                profiles.append(
-                    replace(
-                        template,
-                        slug=f"luna_f08_{dim}d_{mode}",
-                        series=series,
-                        purpose=f"GPT-6 Luna: {dim}D {mode.title()} baseline across validated noise levels.",
-                    )
-                )
-        if profiles:
-            specs = tuple(spec for spec in specs if spec is not template) + tuple(profiles)
-    return tuple(sorted(specs, key=lambda spec: spec.folder))
 
 
 # Discovery-driven planning for the authoritative compact workflow.
@@ -636,90 +580,110 @@ def _sweep_groups(
             yield folder, slug, purpose, tuple(panels)
 
 
-def _compact_figures(discovery: Discovery) -> tuple[CompactFigure, ...]:
-    """Select common functions by provenance only, never by optimizer outcomes."""
-    index: dict[SeriesKey, set[int]] = defaultdict(set)
-    models = set()
-    settings = set()
-    for condition in discovery.eligible:
-        index[
-            condition.model,
-            condition.dimension,
-            condition.noise_std,
-            condition.mode,
-            condition.strategy,
-        ].add(condition.problem_id)
-        if not condition.is_reference:
-            models.add(condition.model)
-            settings.add((condition.dimension, condition.noise_std))
-    model_order, setting_order = sorted(models), sorted(settings)
-    groups = (
-        (
-            "03_prompt_strategies",
-            "aggregate_strategies",
-            "Compare available explicit prompt strategies in a separate panel per model.",
-            _configured_panels(index, model_order, setting_order, strategies=True),
-        ),
-        (
-            "04_environment_information",
-            "aggregate_modes",
-            "Compare Implicit and Explicit baseline in a separate panel per model.",
-            _configured_panels(index, model_order, setting_order, strategies=False),
-        ),
-        *_sweep_groups(index, model_order, setting_order, vary_noise=True),
-        *_sweep_groups(index, model_order, setting_order, vary_noise=False),
-    )
-    return _overall_figures(index, model_order) + tuple(
-        CompactFigure(folder, slug, purpose, _DESCRIPTIVE, True, panels)
-        for folder, slug, purpose, panels in groups
-        if panels
-    )
-
-
 class PublicationPlanner:
     """Build compact comparisons and supplementary figures by publication group."""
 
     def __init__(self, discovery: Discovery) -> None:
         self.discovery = discovery
-        self._specifications = comparison_plan(discovery)
+        self._condition_index: dict[SeriesKey, set[int]] = defaultdict(set)
+        models = set()
+        settings = set()
+        for condition in discovery.eligible:
+            self._condition_index[
+                condition.model,
+                condition.dimension,
+                condition.noise_std,
+                condition.mode,
+                condition.strategy,
+            ].add(condition.problem_id)
+            if not condition.is_reference:
+                models.add(condition.model)
+                settings.add((condition.dimension, condition.noise_std))
+        self._models = tuple(sorted(models))
+        self._settings = tuple(sorted(settings))
+        self._specifications = self._comparison_plan()
 
-    def _group(self, folder: str) -> tuple[FigureSpec, ...]:
-        return tuple(spec for spec in self._specifications if spec.folder == folder)
+    def _comparison_plan(self) -> tuple[FigureSpec, ...]:
+        """Return the declared figures and extend Luna profiles with validated noise levels."""
+        discovery = self.discovery
+        specs = (*_model_comparisons(), *_within_models(), *_suite("explicit"), *_suite("implicit"))
+        if discovery is not None:
+            template = next(
+                spec
+                for spec in specs
+                if spec.folder == "05_noise_conditions" and spec.slug == "luna_f08"
+            )
+            references = {
+                (item.model, item.dimension, item.noise_std)
+                for item in discovery.eligible
+                if item.problem_id == 8 and item.is_reference
+            }
+            profiles = []
+            for dim in (10, 50):
+                for mode in ("explicit", "implicit"):
+                    levels = sorted(
+                        {
+                            item.noise_std
+                            for item in discovery.eligible
+                            if item.model == LUNA
+                            and item.problem_id == 8
+                            and item.dimension == dim
+                            and item.mode == mode
+                            and item.strategy == "baseline"
+                        }
+                    )
+                    if len(levels) < 2:
+                        continue
+                    series = tuple(
+                        item
+                        for noise in levels
+                        for item in (
+                            SeriesSpec("GPT-6 Luna", LUNA, mode, "baseline", dim, noise),
+                            *(
+                                ref
+                                for ref in _baselines(dim, noise)
+                                if (ref.strategy, dim, noise) in references
+                            ),
+                        )
+                    )
+                    profiles.append(
+                        replace(
+                            template,
+                            slug=f"luna_f08_{dim}d_{mode}",
+                            series=series,
+                            purpose=f"GPT-6 Luna: {dim}D {mode.title()} baseline across validated noise levels.",
+                        )
+                    )
+            if profiles:
+                specs = tuple(spec for spec in specs if spec is not template) + tuple(profiles)
+        return tuple(sorted(specs, key=lambda spec: spec.folder))
 
-    def _model_comparisons(self) -> tuple[FigureSpec, ...]:
-        return self._group("01_overall_models")
-
-    def _function_profiles(self) -> tuple[FigureSpec, ...]:
-        return self._group("02_function_profiles")
-
-    def _prompt_strategies(self) -> tuple[FigureSpec, ...]:
-        return self._group("03_prompt_strategies")
-
-    def _environment_information(self) -> tuple[FigureSpec, ...]:
-        return self._group("04_environment_information")
-
-    def _noise_comparisons(self) -> tuple[FigureSpec, ...]:
-        return self._group("05_noise_conditions")
-
-    def _dimension_comparisons(self) -> tuple[FigureSpec, ...]:
-        return self._group("06_dimensionality")
-
-    def _function_families(self) -> tuple[FigureSpec, ...]:
-        return self._group(FAMILY_FOLDER)
-
-    def _function_suite(self) -> tuple[FigureSpec, ...]:
-        return self._group("07_full_suite")
+    def _compact_figures(self) -> tuple[CompactFigure, ...]:
+        """Select common functions by provenance only, never by optimizer outcomes."""
+        index = self._condition_index
+        model_order, setting_order = self._models, self._settings
+        groups = (
+            (
+                "03_prompt_strategies",
+                "aggregate_strategies",
+                "Compare available explicit prompt strategies in a separate panel per model.",
+                _configured_panels(index, model_order, setting_order, strategies=True),
+            ),
+            (
+                "04_environment_information",
+                "aggregate_modes",
+                "Compare Implicit and Explicit baseline in a separate panel per model.",
+                _configured_panels(index, model_order, setting_order, strategies=False),
+            ),
+            *_sweep_groups(index, model_order, setting_order, vary_noise=True),
+            *_sweep_groups(index, model_order, setting_order, vary_noise=False),
+        )
+        return _overall_figures(index, model_order) + tuple(
+            CompactFigure(folder, slug, purpose, _DESCRIPTIVE, True, panels)
+            for folder, slug, purpose, panels in groups
+            if panels
+        )
 
     def build(self) -> tuple[tuple[FigureSpec, ...], tuple[CompactFigure, ...]]:
         """Return revised supplementary specifications and compact figures."""
-        groups = (
-            self._model_comparisons(),
-            self._function_profiles(),
-            self._prompt_strategies(),
-            self._environment_information(),
-            self._noise_comparisons(),
-            self._dimension_comparisons(),
-            self._function_suite(),
-            self._function_families(),
-        )
-        return tuple(spec for group in groups for spec in group), _compact_figures(self.discovery)
+        return self._specifications, self._compact_figures()

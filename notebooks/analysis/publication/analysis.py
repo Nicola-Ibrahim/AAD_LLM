@@ -2,12 +2,74 @@
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
 from benchmark.domain.services.ecdf import EcdfConvergenceEngine
 from benchmark.domain.vos import BenchmarkCondition, BenchmarkDataset, RunTrace
+from shared.domain.bbob import BBOBFunction
+
+DEFAULT_BUDGET = 100_000
+GRID_POINTS = 300
+TARGET_RULE = (
+    "For each function, pool traces from all selected solvers and panels of the comparison. "
+    "Count each source trial identity only once in the target pool. Use the existing 51-target "
+    "adaptive rule on this pool. Use the noisy rule whenever any selected panel has positive "
+    "noise, including mixed clean/noisy comparisons. For the lower bound, use the minimum "
+    "per-trial positive gap floored at 1e-8 (clean) or the fifth percentile of per-trial minima "
+    "floored at 1e-3 (noisy). The upper bound is the median of first positive gaps constrained "
+    "to [1e2, 1e4]. Use logarithmic spacing and the engine's existing default bounds when there "
+    "are no eligible positive gaps or the computed bounds are degenerate. Share the resulting "
+    "exact array across all curves for that function."
+)
+CONVERGENCE_RULE = (
+    "At each point on a 300-point logarithmic evaluation grid, report median and interquartile "
+    "range of the best recorded clean gap so far. Carry recorded incumbents forward as in the "
+    "existing analysis. Missing incumbents before the first measurement do not create "
+    "observations. Nonfinite summaries are omitted from the log plot; finite gaps below 1e-12, "
+    "including zero, use 1e-12 only for display."
+)
+OBSERVATION_RULE = (
+    "Target attainment uses clean gaps at recorded IOH trace observations. It does not "
+    "replay every objective query or use the separate noisy observation samples. At each "
+    "grid point, the engine takes the minimum recorded gap through that point. Before "
+    "the first observation the incumbent is +Infinity. The last recorded incumbent "
+    "carries forward after the trace ends, including for timeouts and terminal failures. "
+    "Executed trials that failed before recording any observations stay in the denominator "
+    "with +Infinity throughout. Terminal failures with observations retain those observations. "
+    "Missing required traces fail export unless they represent documented zero-evaluation "
+    "failures. Unexecuted trials do not fill the required schedule."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class PublicationPanel:
+    """One function and benchmark condition, with validated trials by display label."""
+
+    problem_id: int
+    label: str
+    curves: Mapping[str, Sequence[RunTrace]]
+    noise_std: float = 0.0
+    trial_sources: Mapping[str, tuple[str, Sequence[tuple[int, int]]]] = field(default_factory=dict)
+
+    @property
+    def title(self) -> str:
+        name = BBOBFunction.get_name(self.problem_id)
+        landscape = BBOBFunction.get_class(self.problem_id)
+        detail = f"{landscape} · {self.label}" if self.label else landscape
+        return f"{name}<br><sup>{detail}</sup>"
+
+
+def _panel_key(panel: PublicationPanel) -> tuple:
+    """Stable selection key for prepared results, independent of Python object identity."""
+    sources = tuple(
+        sorted(
+            (solver, source, tuple(schedule))
+            for solver, (source, schedule) in panel.trial_sources.items()
+        )
+    )
+    return panel.problem_id, panel.label, panel.noise_std, tuple(sorted(panel.curves)), sources
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,15 +88,19 @@ class PreparedPublication:
 
     grid: np.ndarray
     targets: dict[int, list[float]]
-    curves: Mapping[tuple[int, int], CurveStatistics]
+    _curves: Mapping[tuple[tuple, str], CurveStatistics] = field(repr=False)
+
+    def statistics_for(self, panel: PublicationPanel, solver: str) -> CurveStatistics:
+        """Return prepared statistics for a selected panel series."""
+        return self._curves[_panel_key(panel), solver]
 
 
 class PublicationAnalysis:
     """Own publication grids, shared adaptive targets, and curve aggregation."""
 
-    def __init__(self, budget: int = 100_000) -> None:
+    def __init__(self, budget: int = DEFAULT_BUDGET) -> None:
         self.budget = budget
-        self.grid = np.geomspace(1, budget, 300)
+        self.grid = np.geomspace(1, budget, GRID_POINTS)
         self._engine = EcdfConvergenceEngine()
         self._statistics_cache: dict[
             tuple[int, tuple[float, ...]], tuple[Sequence[RunTrace], CurveStatistics]
@@ -42,7 +108,7 @@ class PublicationAnalysis:
 
     def resolve_targets(
         self,
-        panels: Sequence[object],
+        panels: Sequence[PublicationPanel],
         supplied: Mapping[int, Sequence[float]] | None = None,
         *,
         distinct_series: bool = False,
@@ -80,14 +146,13 @@ class PublicationAnalysis:
                             seen.add(identity)
                             dataset.add_run(condition, solver, run)
                 array = self._engine.compute_adaptive_targets(dataset, noise)
-            if array.ndim != 1 or not array.size or not np.all(np.isfinite(array) & (array > 0)):
-                raise ValueError(f"f{problem} needs a finite, positive ECDF target array")
+            array = self.validate_targets(array, f"f{problem}")
             targets[problem] = array.tolist()
         return targets
 
     def prepare(
         self,
-        panels: Sequence[object],
+        panels: Sequence[PublicationPanel],
         supplied_targets: Mapping[int, Sequence[float]] | None = None,
         *,
         distinct_series: bool = False,
@@ -96,10 +161,10 @@ class PublicationAnalysis:
         targets = self.resolve_targets(panels, supplied_targets, distinct_series=distinct_series)
         curves = {}
         for panel in panels:
-            for runs in panel.curves.values():
-                key = (panel.problem_id, id(runs))
-                if key not in curves:
-                    curves[key] = self.compute_statistics(runs, targets[panel.problem_id])
+            for solver, runs in panel.curves.items():
+                curves[_panel_key(panel), solver] = self.compute_statistics(
+                    runs, targets[panel.problem_id]
+                )
         return PreparedPublication(self.grid, targets, curves)
 
     def compute_statistics(
@@ -136,3 +201,31 @@ class PublicationAnalysis:
             solver: np.mean([curves[function][solver] for function in functions], axis=0)
             for solver in solvers
         }
+
+    def aggregate_panels(
+        self,
+        panels: Mapping[str, Sequence[PublicationPanel]],
+        prepared: PreparedPublication,
+    ) -> dict[str, dict[str, np.ndarray]]:
+        """Aggregate matched panel series, merging separate panels by function."""
+        result = {}
+        for title, group in panels.items():
+            by_function: dict[int, dict[str, np.ndarray]] = defaultdict(dict)
+            for panel in group:
+                curves = by_function[panel.problem_id]
+                for solver in panel.curves:
+                    if solver in curves:
+                        raise ValueError(
+                            f"{title}: duplicate {solver} curve for f{panel.problem_id}"
+                        )
+                    curves[solver] = prepared.statistics_for(panel, solver).ecdf
+            result[title] = self.aggregate_ecdf(by_function, tuple(by_function))
+        return result
+
+    @staticmethod
+    def validate_targets(targets: Sequence[float], context: str) -> np.ndarray:
+        """Validate and return one recorded or resolved positive target array."""
+        array = np.asarray(targets, dtype=float)
+        if array.ndim != 1 or not array.size or not np.all(np.isfinite(array) & (array > 0)):
+            raise ValueError(f"{context} needs a finite, positive ECDF target array")
+        return array

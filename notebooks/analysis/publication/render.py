@@ -1,7 +1,7 @@
 """Prepare comparable publication curves from validated benchmark traces."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from math import ceil, floor, log10
 
 import numpy as np
@@ -11,32 +11,13 @@ from notebooks.analysis.benchmark.plotting.style import (
     get_rgba_fill,
     get_solver_line_style,
 )
-from notebooks.analysis.publication.analysis import PreparedPublication
+from notebooks.analysis.publication.analysis import (
+    DEFAULT_BUDGET,
+    PreparedPublication,
+    PublicationPanel,
+)
 from notebooks.analysis.publication.plan import model_display_name
 from plotly.subplots import make_subplots
-
-from benchmark.domain.vos import RunTrace
-from shared.domain.bbob import BBOBFunction
-
-TARGET_RULE = (
-    "For each function, pool traces from all selected solvers and panels of the comparison. "
-    "Count each source trial identity only once in the target pool. "
-    "Use the existing 51-target adaptive rule on this pool. Use the noisy rule whenever any "
-    "selected panel has positive noise, including mixed clean/noisy comparisons. For the "
-    "lower bound, use the minimum per-trial positive gap floored at 1e-8 (clean) or the fifth "
-    "percentile of per-trial minima floored at 1e-3 (noisy). The upper bound is the median "
-    "of first positive gaps constrained to [1e2, 1e4]. Use logarithmic spacing and the "
-    "engine's existing default bounds when there are no eligible positive gaps or the "
-    "computed bounds are degenerate. Share the resulting exact array across all curves "
-    "for that function."
-)
-CONVERGENCE_RULE = (
-    "At each point on a 300-point logarithmic evaluation grid, report median and "
-    "interquartile range of the best recorded clean gap so far. Carry recorded incumbents "
-    "forward as in the existing analysis. Missing incumbents before the first measurement "
-    "do not create observations. Nonfinite summaries are omitted from the log plot; "
-    "finite gaps below 1e-12, including zero, use 1e-12 only for display."
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,24 +83,6 @@ _SHORT_FAMILIES = {
 }
 
 
-@dataclass(frozen=True, slots=True)
-class PublicationPanel:
-    """One function and benchmark condition, with validated trials by display label."""
-
-    problem_id: int
-    label: str
-    curves: Mapping[str, Sequence[RunTrace]]
-    noise_std: float = 0.0
-    trial_sources: Mapping[str, tuple[str, Sequence[tuple[int, int]]]] = field(default_factory=dict)
-
-    @property
-    def title(self) -> str:
-        name = BBOBFunction.get_name(self.problem_id)
-        landscape = BBOBFunction.get_class(self.problem_id)
-        detail = f"{landscape} · {self.label}" if self.label else landscape
-        return f"{name}<br><sup>{detail}</sup>"
-
-
 def _series_key(solver: str) -> str:
     return (
         solver.casefold().removeprefix("gwdg.").removeprefix("openai.").removeprefix("anthropic.")
@@ -181,6 +144,7 @@ def _figure(
     legend_font_size: int | None = None,
     minimum_width: int = 620,
     show_legend: bool = True,
+    style: PublicationStyle = _STYLE,
 ) -> tuple[go.Figure, int]:
     if not titles or columns < 1 or budget < 2:
         raise ValueError("A publication figure requires panels, columns, and a budget above one")
@@ -194,39 +158,39 @@ def _figure(
         rows=rows,
         cols=columns,
         specs=specs,
-        vertical_spacing=_STYLE.row_title_space / rows if rows > 1 else 0,
-        horizontal_spacing=_STYLE.horizontal_spacing,
+        vertical_spacing=style.row_title_space / rows if rows > 1 else 0,
+        horizontal_spacing=style.horizontal_spacing,
     )
     if len(titles) == 5 and columns == 2:
         left, right = figure.layout.xaxis5.domain
         shift = 0.5 - (left + right) / 2
         figure.layout.xaxis5.domain = (left + shift, right + shift)
 
-    top = _STYLE.untitled_top_margin
+    top = style.untitled_top_margin
     extra_legend_height = 23 * (legend_rows - 1)
-    bottom = _STYLE.bottom_margin + extra_legend_height
-    height = _STYLE.panel_height * rows + 105 + extra_legend_height
+    bottom = style.bottom_margin + extra_legend_height
+    height = style.panel_height * rows + 105 + extra_legend_height
     plot_height = height - top - bottom
     figure.update_layout(
         template="plotly_white",
-        font=dict(family=FONT_FAMILY, size=_STYLE.font_size, color=_STYLE.text_color),
-        width=max(minimum_width, _STYLE.panel_width * columns),
+        font=dict(family=FONT_FAMILY, size=style.font_size, color=style.text_color),
+        width=max(minimum_width, style.panel_width * columns),
         height=height,
         showlegend=show_legend,
         legend=dict(
             orientation="h",
             x=0.5,
             xanchor="center",
-            y=-_STYLE.legend_offset / plot_height,
+            y=-style.legend_offset / plot_height,
             yanchor="top",
-            font=dict(size=legend_font_size or _STYLE.font_size),
+            font=dict(size=legend_font_size or style.font_size),
             bgcolor="rgba(255,255,255,0.95)",
             bordercolor="#E2E8F0",
             borderwidth=1,
         ),
         margin=dict(
-            l=_STYLE.left_margin,
-            r=_STYLE.right_margin,
+            l=style.left_margin,
+            r=style.right_margin,
             t=top,
             b=bottom,
         ),
@@ -240,21 +204,21 @@ def _figure(
         tickmode="array",
         tickvals=[10**power for power in decades],
         ticktext=["1" if power == 0 else f"10<sup>{power}</sup>" for power in decades],
-        **_STYLE.axis,
+        **style.axis,
     )
     y_axes = (
         {"type": "log", "exponentformat": "power", "showexponent": "all"}
         if convergence
         else {"range": [0, 1], "dtick": 0.25, "tickformat": ".0%"}
     )
-    figure.update_yaxes(**_STYLE.axis, **y_axes)
+    figure.update_yaxes(**style.axis, **y_axes)
     figure.add_annotation(
         text="Objective evaluations",
         xref="paper",
         yref="paper",
         x=0.5,
         y=0,
-        yshift=-_STYLE.x_label_offset,
+        yshift=-style.x_label_offset,
         yanchor="top",
         showarrow=False,
     )
@@ -264,7 +228,7 @@ def _figure(
         yref="paper",
         x=0,
         y=0.5,
-        xshift=-_STYLE.y_label_offset,
+        xshift=-style.y_label_offset,
         textangle=-90,
         showarrow=False,
     )
@@ -304,10 +268,11 @@ def _add_convergence(
     high: np.ndarray,
     line: dict[str, str | float],
     showlegend: bool,
+    style: PublicationStyle = _STYLE,
 ) -> None:
     # Draw a band only where both bounds are finite. The primary median remains independent.
     finite = np.isfinite(low) & np.isfinite(high)
-    fill_color = get_rgba_fill(str(line["color"]), _STYLE.band_opacity)
+    fill_color = get_rgba_fill(str(line["color"]), style.band_opacity)
     for values, fill in ((high, None), (low, "tonexty")):
         figure.add_trace(
             go.Scatter(
@@ -338,14 +303,18 @@ class FigureRenderer:
         panels: Sequence[PublicationPanel],
         prepared: PreparedPublication,
         *,
-        budget: int = 100_000,
+        budget: int = DEFAULT_BUDGET,
         columns: int = 2,
         targets: Mapping[int, Sequence[float]] | None = None,
     ) -> tuple[go.Figure, go.Figure, dict[int, list[float]]]:
         """Build convergence and ECDF figures from the same selected observations."""
         titles = [panel.title for panel in panels]
-        convergence, columns = _figure(titles, columns=columns, budget=budget, convergence=True)
-        ecdf, _ = _figure(titles, columns=columns, budget=budget, convergence=False)
+        convergence, columns = _figure(
+            titles, columns=columns, budget=budget, convergence=True, style=self.style
+        )
+        ecdf, _ = _figure(
+            titles, columns=columns, budget=budget, convergence=False, style=self.style
+        )
         target_arrays = prepared.targets
         grid = prepared.grid
         seen = set()
@@ -358,7 +327,7 @@ class FigureRenderer:
                 convergence.update_yaxes(matches=axis, **position)
             for solver, runs in panel.curves.items():
                 line = _style(solver)
-                stats = prepared.curves[panel.problem_id, id(runs)]
+                stats = prepared.statistics_for(panel, solver)
                 showlegend = solver not in seen
                 _add_convergence(
                     convergence,
@@ -370,6 +339,7 @@ class FigureRenderer:
                     stats.upper,
                     line,
                     showlegend,
+                    self.style,
                 )
                 ecdf.add_trace(_series(solver, grid, stats.ecdf, line, showlegend), **position)
                 seen.add(solver)
@@ -381,7 +351,7 @@ class FigureRenderer:
         prepared: PreparedPublication,
         aggregates: Mapping[str, Mapping[str, np.ndarray]],
         *,
-        budget: int = 100_000,
+        budget: int = DEFAULT_BUDGET,
         families: Mapping[str, Sequence[int]] | None = None,
     ) -> tuple[go.Figure, dict[int, list[float]]]:
         """Render prepared equal-function aggregates."""
@@ -394,7 +364,9 @@ class FigureRenderer:
             if len(groups) > 1
             else [""]
         )
-        figure, columns = _figure(titles, columns=2, budget=budget, convergence=False)
+        figure, columns = _figure(
+            titles, columns=2, budget=budget, convergence=False, style=self.style
+        )
         grid = prepared.grid
         for index, name in enumerate(groups):
             row, col = divmod(index, columns)
@@ -412,7 +384,7 @@ class FigureRenderer:
         prepared: PreparedPublication,
         aggregates: Mapping[str, Mapping[str, np.ndarray]],
         *,
-        budget: int = 100_000,
+        budget: int = DEFAULT_BUDGET,
     ) -> tuple[go.Figure, dict[int, list[float]]]:
         """Draw matched function averages with one set of shared targets and a shared legend."""
         if not panels or any(not group for group in panels.values()):
@@ -454,7 +426,7 @@ class FigureRenderer:
                 )
             else:
                 styles[solver] = _style(solver)
-        width = max(1340 if noise_legend else 620, _STYLE.panel_width * min(2, len(panels)))
+        width = max(1340 if noise_legend else 620, self.style.panel_width * min(2, len(panels)))
         role_samples = {
             solver.partition(" · ")[0]: styles[solver]["dash"]
             for solver in labels
@@ -479,6 +451,7 @@ class FigureRenderer:
             legend_font_size=12 if noise_legend else None,
             minimum_width=1340 if noise_legend else 620,
             show_legend=not noise_legend,
+            style=self.style,
         )
         seen = set()
         for index, curves in enumerate(by_panel.values()):
@@ -503,11 +476,11 @@ class FigureRenderer:
                 xref="paper",
                 yref="paper",
                 x=0.5,
-                y=-_STYLE.legend_offset / plot_height,
+                y=-self.style.legend_offset / plot_height,
                 xanchor="center",
                 yanchor="top",
                 showarrow=False,
-                font=dict(family=FONT_FAMILY, size=12, color=_STYLE.text_color),
+                font=dict(family=FONT_FAMILY, size=12, color=self.style.text_color),
                 bgcolor="rgba(255,255,255,0.95)",
                 bordercolor="#E2E8F0",
                 borderwidth=1,

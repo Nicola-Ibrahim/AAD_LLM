@@ -1,6 +1,7 @@
 """Focused contracts for the consolidated publication components."""
 
 import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -8,11 +9,11 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from notebooks.analysis.publication.analysis import PublicationAnalysis
+from notebooks.analysis.publication.analysis import PublicationAnalysis, PublicationPanel
 from notebooks.analysis.publication.data import Discovery, PublicationData
-from notebooks.analysis.publication.exporter import _compact_aggregates
+from notebooks.analysis.publication.exporter import PublicationExporter
 from notebooks.analysis.publication.plan import PublicationPlanner
-from notebooks.analysis.publication.render import FigureRenderer, PublicationPanel
+from notebooks.analysis.publication.render import FigureRenderer, PublicationStyle
 
 from benchmark.domain.vos import RunTrace
 
@@ -46,7 +47,7 @@ def test_publication_data_does_not_open_the_synthesis_database_until_needed(
     tmp_path: Path,
 ) -> None:
     data = PublicationData(tmp_path)
-    assert data.champions == {}
+    assert data._champions_loaded is False
 
 
 def test_planner_keeps_the_eight_publication_groups() -> None:
@@ -101,14 +102,7 @@ def test_renderer_uses_prepared_curves_without_calculating_them() -> None:
         PublicationPanel(8, "", {"Solver": runs}),
     ]
     prepared = analysis.prepare(panels, {1: [1.0], 8: [1.0]})
-    by_function = {
-        panel.problem_id: {
-            solver: prepared.curves[panel.problem_id, id(series)].ecdf
-            for solver, series in panel.curves.items()
-        }
-        for panel in panels
-    }
-    aggregates = {"All selected functions": analysis.aggregate_ecdf(by_function, (1, 8))}
+    aggregates = analysis.aggregate_panels({"All selected functions": panels}, prepared)
     renderer = FigureRenderer()
     convergence, ecdf, targets = renderer.build_profiles(panels, prepared, budget=100)
     aggregate, aggregate_targets = renderer.build_aggregate_ecdf(
@@ -130,14 +124,9 @@ def test_renderer_uses_prepared_curves_without_calculating_them() -> None:
         {1: [1.0], 8: [1.0]},
         distinct_series=True,
     )
-    compact_curves = {
-        panel.problem_id: {
-            solver: compact_prepared.curves[panel.problem_id, id(series)].ecdf
-            for solver, series in panel.curves.items()
-        }
-        for panel in noise_panels["Noise comparison"]
-    }
-    compact_aggregate = analysis.aggregate_ecdf(compact_curves, (1, 8))
+    compact_aggregate = analysis.aggregate_panels(noise_panels, compact_prepared)[
+        "Noise comparison"
+    ]
     compact_figure, _ = renderer.build_compact_ecdf(
         noise_panels,
         compact_prepared,
@@ -160,5 +149,38 @@ def test_compact_aggregation_merges_distinct_series_for_the_same_function() -> N
         ]
     }
     prepared = analysis.prepare(panels["Shared scope"], {1: [1.0], 8: [1.0]})
-    aggregates = _compact_aggregates(analysis, panels, prepared)["Shared scope"]
+    aggregates = analysis.aggregate_panels(panels, prepared)["Shared scope"]
     assert set(aggregates) == {"A", "B"}
+
+
+def test_renderer_applies_custom_style_and_default_constructor() -> None:
+    renderer = FigureRenderer(PublicationStyle(panel_width=720, font_size=21))
+    runs = [RunTrace(evaluations=np.array([1]), raw_objectives=np.array([1.0]))]
+    panels = [PublicationPanel(1, "", {"Solver": runs})]
+    analysis = PublicationAnalysis(budget=100)
+    prepared = analysis.prepare(panels, {1: [1.0]})
+    figure, _, _ = renderer.build_profiles(panels, prepared, budget=100)
+    assert figure.layout.width == 720
+    assert figure.layout.font.size == 21
+
+
+def test_shared_figure_writer_keeps_png_success_when_pdf_fails(tmp_path: Path, monkeypatch) -> None:
+    exporter = PublicationExporter(tmp_path, output=tmp_path / "figures", pdf=True)
+    exporter.output.mkdir()
+    destination = exporter.output / "figure_ecdf.png"
+
+    def write_png(_figure, path):
+        path.write_bytes(b"png")
+        return path
+
+    def fail_pdf(_figure, path):
+        warnings.warn(f"PDF failure: {path.name}", stacklevel=1)
+
+    monkeypatch.setattr(exporter, "_write_png", write_png)
+    monkeypatch.setattr(exporter, "_write_pdf", fail_pdf)
+    metadata = {"kind": "ecdf", "figure": "figure"}
+    with pytest.warns(UserWarning, match="PDF failure"):
+        result = exporter._write_figure(object(), destination, metadata)
+    assert result["status"] == "exported"
+    assert result["path"] == "figures/figure_ecdf.png"
+    assert destination.is_file()
