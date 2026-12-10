@@ -14,9 +14,9 @@ from shared.infra.lifecycle import WorkflowScope
 
 ROOT = Path(__file__).resolve().parents[1]
 NOTEBOOKS = [
-    ("02_synthesis.ipynb", "synthesis", "campaign"),
-    ("03_benchmark.ipynb", "benchmark", "benchmark_coordinator"),
-    ("analysis/benchmark/06_convergence_ecdf_and_ablations.ipynb", "analysis", "profile_analysis"),
+    ("workflows/synthesis.ipynb", "synthesis", "campaign"),
+    ("workflows/benchmarking.ipynb", "benchmark", "benchmark_coordinator"),
+    ("analysis/benchmark/convergence_ecdf_and_ablations.ipynb", "analysis", "profile_analysis"),
 ]
 
 

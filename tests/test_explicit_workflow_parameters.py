@@ -226,7 +226,7 @@ def test_synthesis_composition_does_not_connect_during_setup(
 
 def test_notebook_study_parameters_are_executable_and_preserve_the_protocol() -> None:
     root = Path(__file__).resolve().parents[1]
-    synthesis_notebook = json.loads((root / "notebooks/02_synthesis.ipynb").read_text())
+    synthesis_notebook = json.loads((root / "notebooks/workflows/synthesis.ipynb").read_text())
     synthesis_calls = [
         node
         for cell in synthesis_notebook["cells"]
@@ -242,14 +242,14 @@ def test_notebook_study_parameters_are_executable_and_preserve_the_protocol() ->
     for call in synthesis_calls:
         assert all(kw.arg is not None for kw in call.keywords)
         parameters = {
-            kw.arg: eval(compile(ast.Expression(kw.value), "02_synthesis.ipynb", "eval"))
+            kw.arg: eval(compile(ast.Expression(kw.value), "workflows/synthesis.ipynb", "eval"))
             for kw in call.keywords
             if kw.arg in CampaignSettings.model_fields
         }
         synthesis_configurations.append(CampaignSettings(**parameters))
     synthesis = synthesis_configurations[0]
     assert synthesis_configurations[1] == synthesis
-    notebook = json.loads((root / "notebooks/03_benchmark.ipynb").read_text())
+    notebook = json.loads((root / "notebooks/workflows/benchmarking.ipynb").read_text())
     code = "\n".join("".join(c["source"]) for c in notebook["cells"] if c["cell_type"] == "code")
     tree = ast.parse(code)
     calls = [

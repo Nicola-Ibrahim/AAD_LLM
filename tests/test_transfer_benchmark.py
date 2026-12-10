@@ -157,14 +157,14 @@ def test_audit_notebook_runs_without_campaign(
     checkpoint.write_bytes(b"checkpoint existence only")
     monkeypatch.setenv("AAD_SYNTHESIS_DB", str(database))
     notebook = json.loads(
-        (Path(__file__).resolve().parents[1] / "notebooks/04_audit.ipynb").read_text()
+        (Path(__file__).resolve().parents[1] / "notebooks/workflows/coverage_audit.ipynb").read_text()
     )
     namespace = {}
     displayed = []
     for cell in notebook["cells"]:
         if cell["cell_type"] == "code":
             code = "".join(cell["source"])
-            exec(compile(code, "04_audit.ipynb", "exec"), namespace)
+            exec(compile(code, "workflows/coverage_audit.ipynb", "exec"), namespace)
             namespace.update(display=displayed.append, RESULTS_PATH=tmp_path)
 
     audit = namespace["audit"]

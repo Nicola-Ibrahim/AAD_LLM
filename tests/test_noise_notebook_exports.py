@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 def test_landscape_exports_are_partitioned_by_dimension_noise_and_function(
     tmp_path: Path, monkeypatch
 ) -> None:
-    notebook_path = Path(__file__).resolve().parents[1] / "notebooks" / "01_noise.ipynb"
+    notebook_path = Path(__file__).resolve().parents[1] / "notebooks" / "exploration" / "noise_landscapes.ipynb"
     cells = json.loads(notebook_path.read_text(encoding="utf-8"))["cells"]
     namespace: dict[str, object] = {}
     exported: list[Path] = []

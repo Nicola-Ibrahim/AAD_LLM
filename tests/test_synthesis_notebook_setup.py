@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 def test_notebook_uses_campaign_without_low_level_llm_access() -> None:
-    path = Path(__file__).resolve().parents[1] / "notebooks/02_synthesis.ipynb"
+    path = Path(__file__).resolve().parents[1] / "notebooks/workflows/synthesis.ipynb"
     source = "\n".join(
         "".join(cell["source"])
         for cell in json.loads(path.read_text())["cells"]
@@ -28,7 +28,7 @@ import json
 import pickle
 from pathlib import Path
 
-notebook = json.loads(Path('notebooks/02_synthesis.ipynb').read_text())
+notebook = json.loads(Path('notebooks/workflows/synthesis.ipynb').read_text())
 setup = next(
     ''.join(cell['source']) for cell in notebook['cells']
     if cell['cell_type'] == 'code'
