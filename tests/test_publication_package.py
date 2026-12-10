@@ -1,7 +1,6 @@
 """Focused contracts for the consolidated publication components."""
 
 import sys
-import warnings
 from pathlib import Path
 
 import numpy as np
@@ -50,20 +49,9 @@ def test_publication_data_does_not_open_the_synthesis_database_until_needed(
     assert data._champions_loaded is False
 
 
-def test_planner_keeps_the_eight_publication_groups() -> None:
-    supplementary, compact = PublicationPlanner(Discovery((), ())).build()
-    expected = {
-        "01_overall_models",
-        "02_function_profiles",
-        "03_prompt_strategies",
-        "04_environment_information",
-        "05_noise_conditions",
-        "06_dimensionality",
-        "07_full_suite",
-        "08_function_families",
-    }
-    assert {spec.folder for spec in supplementary} == expected
-    assert compact == ()
+def test_planner_requires_validated_data() -> None:
+    with pytest.raises(ValueError, match="No validated benchmark conditions"):
+        PublicationPlanner(Discovery((), ())).build()
 
 
 def test_analysis_preserves_failed_trial_denominator() -> None:
@@ -164,23 +152,18 @@ def test_renderer_applies_custom_style_and_default_constructor() -> None:
     assert figure.layout.font.size == 21
 
 
-def test_shared_figure_writer_keeps_png_success_when_pdf_fails(tmp_path: Path, monkeypatch) -> None:
-    exporter = PublicationExporter(tmp_path, output=tmp_path / "figures", pdf=True)
+def test_exporter_validates_unique_png_manifest_paths(tmp_path: Path) -> None:
+    exporter = PublicationExporter(tmp_path, output=tmp_path / "figures")
     exporter.output.mkdir()
-    destination = exporter.output / "figure_ecdf.png"
-
-    def write_png(_figure, path):
-        path.write_bytes(b"png")
-        return path
-
-    def fail_pdf(_figure, path):
-        warnings.warn(f"PDF failure: {path.name}", stacklevel=1)
-
-    monkeypatch.setattr(exporter, "_write_png", write_png)
-    monkeypatch.setattr(exporter, "_write_pdf", fail_pdf)
-    metadata = {"kind": "ecdf", "figure": "figure"}
-    with pytest.warns(UserWarning, match="PDF failure"):
-        result = exporter._write_figure(object(), destination, metadata)
-    assert result["status"] == "exported"
-    assert result["path"] == "figures/figure_ecdf.png"
+    destination = exporter.output / "01_overall_effectiveness.png"
+    destination.write_bytes(b"png")
+    exporter._validate_successful_paths(
+        [
+            {
+                "status": "exported",
+                "filename": destination.name,
+                "path": destination.relative_to(tmp_path).as_posix(),
+            }
+        ]
+    )
     assert destination.is_file()

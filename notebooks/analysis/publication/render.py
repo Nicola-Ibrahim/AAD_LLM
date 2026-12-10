@@ -1,5 +1,6 @@
 """Prepare comparable publication curves from validated benchmark traces."""
 
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from math import ceil, floor, log10
@@ -184,9 +185,8 @@ def _figure(
             y=-style.legend_offset / plot_height,
             yanchor="top",
             font=dict(size=legend_font_size or style.font_size),
-            bgcolor="rgba(255,255,255,0.95)",
-            bordercolor="#E2E8F0",
-            borderwidth=1,
+            bgcolor="rgba(255,255,255,0)",
+            borderwidth=0,
         ),
         margin=dict(
             l=style.left_margin,
@@ -481,9 +481,163 @@ class FigureRenderer:
                 yanchor="top",
                 showarrow=False,
                 font=dict(family=FONT_FAMILY, size=12, color=self.style.text_color),
-                bgcolor="rgba(255,255,255,0.95)",
-                bordercolor="#E2E8F0",
-                borderwidth=1,
+                bgcolor="rgba(255,255,255,0)",
+                borderwidth=0,
                 borderpad=6,
             )
         return figure, target_arrays
+
+    def build_condition_sweep(
+        self,
+        panels: Mapping[str, Mapping[str, np.ndarray]],
+        *,
+        x_prefix: str,
+        x_title: str,
+        categories: Sequence[float],
+        columns: int = 2,
+    ) -> go.Figure:
+        """Plot final equal-function ECDF attainment across dimensions or noise levels.
+
+        Input series labels end with `` · {x_prefix}={value}``; the suffix identifies
+        the x position while the preceding label selects the stable model/reference style.
+        """
+        if not panels or not categories:
+            raise ValueError("A condition sweep requires panels and x-axis categories")
+        titles = tuple(panels)
+        columns = min(columns, len(titles))
+        rows = ceil(len(titles) / columns)
+        specs = [
+            [{} if row * columns + col < len(titles) else None for col in range(columns)]
+            for row in range(rows)
+        ]
+        figure = make_subplots(
+            rows=rows,
+            cols=columns,
+            specs=specs,
+            subplot_titles=titles,
+            horizontal_spacing=self.style.horizontal_spacing,
+            vertical_spacing=self.style.row_title_space / rows if rows > 1 else 0,
+        )
+        seen = set()
+        category_labels = [f"{value:g}" for value in categories]
+        category_order = {label: index for index, label in enumerate(category_labels)}
+        for panel_index, series in enumerate(panels.values()):
+            row, col = divmod(panel_index, columns)
+            by_solver: dict[str, list[tuple[str, float]]] = defaultdict(list)
+            for label, curve in series.items():
+                solver, separator, condition = label.rpartition(" · ")
+                if not separator or not condition.startswith(f"{x_prefix}="):
+                    raise ValueError(f"Sweep series lacks an {x_prefix} condition: {label}")
+                value = condition.removeprefix(f"{x_prefix}=")
+                if value not in category_order:
+                    raise ValueError(f"Unexpected sweep category {value!r} in {label}")
+                by_solver[solver].append((value, float(curve[-1])))
+            for solver, points in by_solver.items():
+                observed = dict(points)
+                name = _display_name(solver)
+                figure.add_trace(
+                    go.Scatter(
+                        x=category_labels,
+                        y=[observed.get(category) for category in category_labels],
+                        mode="lines+markers",
+                        name=name,
+                        legendgroup=solver,
+                        showlegend=solver not in seen,
+                        line=_style(solver),
+                        marker=dict(size=7),
+                        connectgaps=False,
+                    ),
+                    row=row + 1,
+                    col=col + 1,
+                )
+                seen.add(solver)
+        height = max(self.style.panel_height * rows + 150, 490)
+        figure.update_layout(
+            template="plotly_white",
+            font=dict(family=FONT_FAMILY, size=self.style.font_size, color=self.style.text_color),
+            width=max(980, self.style.panel_width * columns),
+            height=height,
+            barmode="group",
+            legend=dict(
+                orientation="h",
+                x=0.5,
+                xanchor="center",
+                y=-0.20,
+                yanchor="top",
+                bgcolor="rgba(0,0,0,0)",
+                borderwidth=0,
+            ),
+            margin=dict(l=88, r=28, t=self.style.top_margin, b=115),
+            paper_bgcolor="white",
+            plot_bgcolor="white",
+        )
+        figure.update_xaxes(
+            type="category",
+            categoryorder="array",
+            categoryarray=category_labels,
+            title_text=x_title,
+            **self.style.axis,
+        )
+        figure.update_yaxes(
+            range=[0, 1],
+            dtick=0.25,
+            tickformat=".0%",
+            title_text="Fraction of targets attained",
+            **self.style.axis,
+        )
+        return figure
+
+    def build_family_bars(
+        self,
+        families: Mapping[str, Mapping[str, np.ndarray]],
+    ) -> go.Figure:
+        """Show final equal-function ECDF attainment by BBOB function family."""
+        if not families:
+            raise ValueError("A function-family comparison requires at least one family")
+        solvers = tuple(dict.fromkeys(solver for curves in families.values() for solver in curves))
+        figure = go.Figure()
+        for solver in solvers:
+            available = [family for family, curves in families.items() if solver in curves]
+            figure.add_trace(
+                go.Bar(
+                    y=available,
+                    x=[float(families[family][solver][-1]) for family in available],
+                    name=_display_name(solver),
+                    legendgroup=solver,
+                    marker_color=_style(solver)["color"],
+                    orientation="h",
+                )
+            )
+        figure.update_layout(
+            template="plotly_white",
+            font=dict(family=FONT_FAMILY, size=self.style.font_size, color=self.style.text_color),
+            width=1000,
+            height=max(440, 82 * len(families) + 145),
+            barmode="group",
+            bargap=0.24,
+            legend=dict(
+                orientation="h",
+                x=0.5,
+                xanchor="center",
+                y=-0.18,
+                yanchor="top",
+                bgcolor="rgba(0,0,0,0)",
+                borderwidth=0,
+            ),
+            margin=dict(l=245, r=45, t=28, b=95),
+            paper_bgcolor="white",
+            plot_bgcolor="white",
+        )
+        figure.update_xaxes(
+            range=[0, 1],
+            dtick=0.25,
+            tickformat=".0%",
+            title_text="Fraction of targets attained",
+            **self.style.axis,
+        )
+        figure.update_yaxes(
+            categoryorder="array",
+            categoryarray=list(reversed(tuple(families))),
+            **self.style.axis,
+        )
+        return figure

@@ -1,43 +1,43 @@
-"""Declare publication cohorts and derive the frozen comparison figure plan."""
+"""Declare the eight thesis publication figures from validated conditions."""
 
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Literal
 
 from notebooks.analysis.publication.data import Discovery
 
-FigureKind = Literal["convergence", "ecdf", "aggregate_ecdf"]
+FigureKind = Literal[
+    "aggregate_ecdf",
+    "noise_final",
+    "convergence_profiles",
+    "dimension_final",
+    "high_noise_profiles",
+    "family_bars",
+]
 Mode = Literal["explicit", "implicit"]
 
 QWEN14 = "qwen2.5-coder-14b-instruct-q4_k_m.gguf"
 QWEN32 = "qwen2.5-coder-32b-instruct-q4_k_m.gguf"
 QWEN3 = "gwdg.qwen3-coder-next"
 LUNA = "openai.gpt-6-luna"
-
+CORE_MODELS = (QWEN14, QWEN32, QWEN3, LUNA)
 CORE_PROBLEMS = (1, 8, 11, 15, 21)
 EXTENDED_PROBLEMS = tuple(range(1, 25))
-STRATEGIES = ("baseline", "thinking", "vectorization", "guided")
+NOISE_LEVELS = (1.0, 2.0, 10.0)
+DIMENSIONS = (2, 10, 50)
 FAMILIES = (
-    ("separable", "Separable functions", tuple(range(1, 6))),
-    ("low_moderate_conditioning", "Low or moderately conditioned functions", tuple(range(6, 10))),
-    ("high_ill_conditioning", "Highly ill-conditioned functions", tuple(range(10, 15))),
-    (
-        "multimodal_adequate_structure",
-        "Multimodal functions with adequate global structure",
-        tuple(range(15, 20)),
-    ),
-    (
-        "multimodal_weak_structure",
-        "Multimodal functions with weak global structure",
-        tuple(range(20, 25)),
-    ),
+    ("Separable", tuple(range(1, 6))),
+    ("Low / moderate conditioning", tuple(range(6, 10))),
+    ("High ill-conditioning", tuple(range(10, 15))),
+    ("Multimodal · adequate structure", tuple(range(15, 20))),
+    ("Multimodal · weak structure", tuple(range(20, 25))),
 )
+REFERENCES = ("cmaes", "de", "pso")
 
 
 @dataclass(frozen=True, slots=True)
 class SeriesSpec:
-    """Select one generated or classical optimizer for a benchmark condition."""
+    """One validated generated champion or classical solver condition."""
 
     label: str
     model: str | None
@@ -48,275 +48,135 @@ class SeriesSpec:
 
 
 @dataclass(frozen=True, slots=True)
-class FigureSpec:
-    """Select the same optimizer roles for every function in a figure set."""
-
-    folder: str
-    slug: str
-    purpose: str
-    problem_ids: tuple[int, ...]
-    series: tuple[SeriesSpec, ...]
-    kinds: tuple[FigureKind, ...] = ("convergence", "ecdf")
-    descriptive: bool = False
-    strict_timeout: bool = True
-    limitation: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class CompactPanel:
-    """One equal-function ECDF panel and its matched source selection."""
+class FigurePanelSpec:
+    """A panel's matched function set and its source conditions."""
 
     title: str
-    spec: FigureSpec
+    problem_ids: tuple[int, ...]
+    series: tuple[SeriesSpec, ...]
+    strict_timeout: bool = True
+
+    def __post_init__(self) -> None:
+        if not self.problem_ids or not self.series:
+            raise ValueError(f"Figure panel {self.title!r} has no matched data to plot")
 
 
 @dataclass(frozen=True, slots=True)
-class CompactFigure:
-    """Panels exported side by side with a shared target pool and legend."""
+class PublicationFigure:
+    """One exported PNG and its panels, declared by the thesis figure contract."""
 
-    folder: str
-    slug: str
+    filename: str
+    kind: FigureKind
     purpose: str
-    limitation: str
-    descriptive: bool
-    panels: tuple[CompactPanel, ...]
-    function_profiles: bool = False
+    panels: tuple[FigurePanelSpec, ...]
+    columns: int = 2
+    family_groups: tuple[tuple[str, tuple[int, ...]], ...] = ()
 
-
-_MODEL_DISPLAY_NAMES = {
-    "cma-es": "CMA-ES",
-    "de": "DE",
-    "pso": "PSO",
-    "qwen2.5-coder-14b": "Qwen 14B",
-    "qwen2.5-coder-32b": "Qwen 32B",
-    "qwen3-coder-next": "Qwen3",
-    "gpt-6 luna": "Luna",
-    "gpt-6-luna": "Luna",
-    "claude-sonnet-5-5": "Claude Sonnet 5.5",
-    "baseline": "Baseline",
-    "thinking": "Thinking",
-    "vectorization": "Vectorization",
-    "guided": "Guided",
-    "explicit": "Explicit",
-    "implicit": "Implicit",
-}
+    def __post_init__(self) -> None:
+        if not self.panels:
+            raise ValueError(f"Publication figure {self.filename!r} has no data panels")
 
 
 def model_display_name(model: str) -> str:
-    """Return the established publication display name for a solver or model ID."""
+    """Return a short consistent label without provider prefixes."""
     key = model.casefold().removeprefix("gwdg.").removeprefix("openai.").removeprefix("anthropic.")
-    key = key.removesuffix("-instruct-q4_k_m.gguf")
-    return _MODEL_DISPLAY_NAMES.get(key, model)
+    if key.endswith("-instruct-q4_k_m.gguf"):
+        key = key.removesuffix("-instruct-q4_k_m.gguf")
+    if key == "qwen2.5-coder-14b":
+        return "Qwen2.5-Coder-14B"
+    if key == "qwen2.5-coder-32b":
+        return "Qwen2.5-Coder-32B"
+    if key == "qwen3-coder-next":
+        return "Qwen3-Coder-Next"
+    if key in {"gpt-6-luna", "gpt-6 luna"}:
+        return "GPT-6 Luna"
+    if key == "claude-sonnet-5-5":
+        return "Claude Sonnet 5.5"
+    return model
 
 
-def _baselines(dimension: int = 10, noise_std: float = 0.2) -> tuple[SeriesSpec, ...]:
-    return tuple(
-        SeriesSpec(label, None, None, strategy, dimension, noise_std)
-        for label, strategy in (("CMA-ES", "cmaes"), ("DE", "de"), ("PSO", "pso"))
-    )
+def _condition_index(discovery: Discovery) -> dict[tuple[str, int, float, str, str], set[int]]:
+    index: dict[tuple[str, int, float, str, str], set[int]] = defaultdict(set)
+    for condition in discovery.eligible:
+        index[
+            condition.model,
+            condition.dimension,
+            float(condition.noise_std),
+            condition.mode,
+            condition.strategy,
+        ].add(condition.problem_id)
+    return index
 
 
-# Frozen comparison plan and optional discovery-driven extensions.
-FAMILY_FOLDER = "08_function_families"
-_MODELS = (
-    ("qwen14", QWEN14, "Qwen2.5-Coder-14B"),
-    ("qwen32", QWEN32, "Qwen2.5-Coder-32B"),
-    ("qwen3", QWEN3, "Qwen3-Coder-Next"),
-    ("luna", LUNA, "GPT-6 Luna"),
-)
-_LEGACY_TIMEOUT = "Historical execution timeout evidence for Qwen2.5-Coder-14B is incomplete."
-_CONTROLLED_FUNCTIONS = (8, 15)
-_LUNA_MATCHED_FUNCTIONS = (1, 8, 11)
-
-
-def _model_series(entries: tuple[tuple[str, str], ...]) -> tuple[SeriesSpec, ...]:
-    return tuple(SeriesSpec(label, model, "explicit", "baseline") for model, label in entries)
-
-
-def _model_comparisons() -> tuple[FigureSpec, ...]:
-    qwen = ((QWEN32, "Qwen2.5-Coder-32B"), (QWEN3, "Qwen3-Coder-Next"))
-    cohorts = (
-        ("matched_qwen", CORE_PROBLEMS, qwen, ""),
-        ("matched_luna_qwen", _LUNA_MATCHED_FUNCTIONS, ((LUNA, "GPT-6 Luna"), *qwen), ""),
-        ("qwen14_reference", CORE_PROBLEMS, ((QWEN14, "Qwen2.5-Coder-14B"),), _LEGACY_TIMEOUT),
-    )
-    specs = []
-    for slug, problems, entries, limitation in cohorts:
-        series = (*_model_series(entries), *_baselines())
-        options = dict(
-            descriptive=bool(limitation), strict_timeout=not limitation, limitation=limitation
+def _reference_functions(
+    index: dict[tuple[str, int, float, str, str], set[int]],
+    dimension: int,
+    noise: float,
+    *,
+    candidates: tuple[int, ...] = CORE_PROBLEMS,
+) -> set[int]:
+    functions = set(candidates)
+    for reference in REFERENCES:
+        functions.intersection_update(
+            index.get((reference, dimension, noise, "explicit", reference), ())
         )
-        specs.extend(
-            (
-                FigureSpec(
-                    "01_overall_models",
-                    slug,
-                    "Equal-function aggregate over the declared shared function set.",
-                    problems,
-                    series,
-                    kinds=("aggregate_ecdf",),
-                    **options,
-                ),
-                FigureSpec(
-                    "02_function_profiles",
-                    slug,
-                    "Function-specific convergence and ECDF profiles of the same cohort.",
-                    problems,
-                    series,
-                    **options,
-                ),
-            )
-        )
-    return tuple(specs)
+    return functions
 
 
-def _within_models() -> tuple[FigureSpec, ...]:
-    specs = []
-    for slug, model, name in _MODELS:
-        strategies = ("baseline", "vectorization") if model == LUNA else STRATEGIES
-        limitation = _LEGACY_TIMEOUT if model == QWEN14 else ""
-        options = dict(
-            descriptive=bool(limitation), strict_timeout=not limitation, limitation=limitation
-        )
-        specs.extend(
-            (
-                FigureSpec(
-                    "03_prompt_strategies",
-                    slug,
-                    f"{name}: compare explicit prompt strategies at 10D and std 0.2.",
-                    CORE_PROBLEMS,
-                    tuple(SeriesSpec(s.title(), model, "explicit", s) for s in strategies)
-                    + _baselines(),
-                    **options,
-                ),
-                FigureSpec(
-                    "04_environment_information",
-                    slug,
-                    f"{name}: compare Implicit and Explicit baseline at 10D and std 0.2.",
-                    CORE_PROBLEMS,
-                    (
-                        SeriesSpec("Explicit", model, "explicit", "baseline"),
-                        SeriesSpec("Implicit", model, "implicit", "baseline"),
-                        *_baselines(),
-                    ),
-                    **options,
-                ),
-            )
-        )
-        if model == LUNA:
-            # Keep the two historical timeout cohorts separate in these figures.
-            specs[-2:] = [
-                replace(spec, slug=f"{slug}_{seconds}s", problem_ids=problems)
-                for spec in specs[-2:]
-                for seconds, problems in ((60, _LUNA_MATCHED_FUNCTIONS), (30, (15, 21)))
-            ]
-
-        for problem in _CONTROLLED_FUNCTIONS:
-            for folder, values, varying in (
-                (
-                    "05_noise_conditions",
-                    (0.0, 0.2) if model == LUNA else (0.0, 0.05, 0.1, 0.2),
-                    "noise",
-                ),
-                ("06_dimensionality", (10, 50) if model == LUNA else (2, 10, 50), "dimension"),
-            ):
-                conditions = [(10, v) if varying == "noise" else (int(v), 0.2) for v in values]
-                series = tuple(
-                    s
-                    for dim, noise in conditions
-                    for s in (
-                        SeriesSpec(name, model, "explicit", "baseline", dim, noise),
-                        *_baselines(dim, noise),
-                    )
-                )
-                specs.append(
-                    FigureSpec(
-                        folder,
-                        f"{slug}_f{problem:02d}",
-                        f"{name}: compare {varying} conditions with references for each panel.",
-                        (problem,),
-                        series,
-                        descriptive=True,
-                        strict_timeout=False,
-                        limitation=(
-                            "Each condition uses a separately synthesized champion. "
-                            "Recorded execution constraints may vary across conditions."
-                            + (f" {limitation}" if limitation else "")
-                        ),
-                    )
-                )
-    return tuple(specs)
-
-
-def _suite(mode: Mode) -> tuple[FigureSpec, ...]:
-    series = (SeriesSpec("Qwen3-Coder-Next", QWEN3, mode, "baseline"), *_baselines())
-    limitation = (
-        "Implicit used a 60 s timeout on the five core functions and 30 s on the other 19. "
-        "The aggregate is descriptive and does not establish a ranking against Explicit."
-        if mode == "implicit"
-        else ""
-    )
-    return tuple(
-        FigureSpec(
-            folder,
-            f"qwen3_{mode}",
-            purpose,
-            EXTENDED_PROBLEMS,
-            series,
-            kinds=("aggregate_ecdf",),
-            descriptive=bool(limitation),
-            strict_timeout=not limitation,
-            limitation=limitation,
-        )
-        for folder, purpose in (
-            ("07_full_suite", f"{mode.title()} Qwen3 baseline across all 24 functions."),
-            (FAMILY_FOLDER, f"{mode.title()} Qwen3 baseline by the five BBOB function families."),
-        )
-    )
-
-
-def family_panels(spec: FigureSpec) -> dict[str, tuple[int, ...]] | None:
-    """Identify the fixed aggregate panel definitions for family figures."""
-    if spec.folder == FAMILY_FOLDER:
-        return {label: problems for _, label, problems in FAMILIES}
-    return None
-
-
-# Discovery-driven planning for the authoritative compact workflow.
-Setting = tuple[int, float]
-SeriesKey = tuple[str, int, float, str, str]
-_CORE = frozenset(CORE_PROBLEMS)
-_CORE_MODELS = (QWEN14, QWEN32, QWEN3, LUNA)
-_CORE_SETTINGS = ((10, 0.0), (10, 0.2), (50, 0.0), (50, 0.2))
-_DESCRIPTIVE = (
-    "Descriptive comparison. Recorded timeouts and execution contracts may differ or be "
-    "undocumented. Only the function intersection within each panel is aggregated, with "
-    "equal weight per function. Refer to the panel-specific recorded constraints."
-)
-
-
-def _key(item: SeriesSpec) -> SeriesKey:
-    return (
-        item.model or item.strategy,
-        item.dimension,
-        item.noise_std,
-        (item.mode or "explicit"),
-        item.strategy,
-    )
-
-
-def _reference_series(setting: Setting, suffix: str = "") -> tuple[SeriesSpec, ...]:
-    dim, noise = setting
-    return tuple(replace(item, label=item.label + suffix) for item in _baselines(dim, noise))
-
-
-def _matched_functions(
-    index: dict[SeriesKey, set[int]], series: Iterable[SeriesSpec]
+def _matching_functions(
+    index: dict[tuple[str, int, float, str, str], set[int]],
+    models: tuple[str, ...],
+    dimension: int,
+    noise: float,
+    *,
+    mode: str = "explicit",
+    strategy: str = "baseline",
+    candidates: tuple[int, ...] = CORE_PROBLEMS,
 ) -> tuple[int, ...]:
-    functions = set(_CORE)
-    for solver in series:
-        functions.intersection_update(index.get(_key(solver), ()))
+    functions = _reference_functions(index, dimension, noise, candidates=candidates)
+    for model in models:
+        functions.intersection_update(index.get((model, dimension, noise, mode, strategy), ()))
     return tuple(sorted(functions))
+
+
+def _series_for(
+    index: dict[tuple[str, int, float, str, str], set[int]],
+    models: tuple[str, ...],
+    dimension: int,
+    noise: float,
+    functions: tuple[int, ...],
+    *,
+    mode: str = "explicit",
+    strategy: str = "baseline",
+    condition_label: str = "",
+    candidates: tuple[int, ...] | None = None,
+) -> tuple[SeriesSpec, ...]:
+    """Include a solver only if it has every function in the panel scope."""
+    series = []
+    for model in models:
+        available = index.get((model, dimension, noise, mode, strategy), set())
+        if functions and set(functions).issubset(available):
+            suffix = f" · {condition_label}" if condition_label else ""
+            series.append(
+                SeriesSpec(
+                    model_display_name(model) + suffix,
+                    model,
+                    mode,
+                    strategy,
+                    dimension,
+                    noise,
+                )
+            )
+    refs = _reference_functions(
+        index, dimension, noise, candidates=candidates if candidates is not None else functions
+    )
+    if functions and set(functions).issubset(refs):
+        suffix = f" · {condition_label}" if condition_label else ""
+        series.extend(
+            SeriesSpec(label + suffix, None, None, name, dimension, noise)
+            for name, label in (("cmaes", "CMA-ES"), ("de", "DE"), ("pso", "PSO"))
+        )
+    return tuple(series)
 
 
 def _panel(
@@ -324,366 +184,273 @@ def _panel(
     functions: tuple[int, ...],
     series: tuple[SeriesSpec, ...],
     *,
-    slug: str,
-    purpose: str,
-) -> CompactPanel:
-    return CompactPanel(
-        f"{title}<br><sup>f{' · f'.join(map(str, functions))}</sup>",
-        FigureSpec(
-            folder="",
-            slug=slug,
-            purpose=purpose,
-            problem_ids=functions,
-            series=series,
-            kinds=("aggregate_ecdf",),
-            descriptive=True,
-            strict_timeout=False,
-        ),
+    strict_timeout: bool = True,
+) -> FigurePanelSpec:
+    return FigurePanelSpec(title, functions, series, strict_timeout)
+
+
+def _claude_models(discovery: Discovery) -> tuple[str, ...]:
+    return tuple(
+        sorted(
+            {
+                item.model
+                for item in discovery.eligible
+                if "claude-sonnet-5-5" in item.model.casefold()
+            }
+        )
     )
 
 
-def _overall_panel(
-    models: Sequence[str],
-    setting: Setting,
-    mode: str,
-    strategy: str,
-    functions: tuple[int, ...],
-) -> CompactPanel:
-    dim, noise = setting
-    series = tuple(
-        SeriesSpec(model_display_name(model), model, mode, strategy, dim, noise) for model in models
-    ) + _reference_series(setting)
-    return _panel(
-        f"{dim}D · σ={noise:g} · {mode.title()} · {strategy.title()}",
-        functions,
-        series,
-        slug=f"{dim}d_std_{noise:g}_{mode}_{strategy}",
-        purpose="All models and references at the same recorded configuration.",
+def _investigated_models(discovery: Discovery) -> tuple[str, ...]:
+    available = {item.model for item in discovery.eligible if not item.is_reference}
+    return tuple(
+        model for model in (*CORE_MODELS, *_claude_models(discovery)) if model in available
     )
 
 
-def _overall_figures(
-    index: dict[SeriesKey, set[int]], models: Sequence[str]
-) -> tuple[CompactFigure, ...]:
-    # Preserve the four-model cohort on every function shared by all selected traces.
-    core_panels = []
-    for setting in _CORE_SETTINGS:
-        candidate = _overall_panel(_CORE_MODELS, setting, "explicit", "baseline", CORE_PROBLEMS)
-        matched = _matched_functions(index, candidate.spec.series)
-        if matched:
-            core_panels.append(
-                _overall_panel(_CORE_MODELS, setting, "explicit", "baseline", matched)
-            )
-    core_panels = tuple(core_panels)
-    core = CompactFigure(
-        "01_overall_models",
-        "core_four_models",
-        "Four core models on the five core functions, at 10D and 50D with σ=0 and σ=0.2.",
-        _DESCRIPTIVE,
-        True,
-        core_panels,
-        function_profiles=True,
-    )
-
-    extensions = set(models).difference(_CORE_MODELS)
-    # Open a separate comparison for each new coverage pattern. Future models
-    # join one another only when they cover exactly the same scope in that panel.
-    by_coverage = defaultdict(list)
-    for model, dim, noise, mode, strategy in sorted(index):
-        if model not in extensions:
-            continue
-        setting = (dim, noise)
-        functions = set(index[model, dim, noise, mode, strategy])
-        for reference in _reference_series(setting):
-            functions.intersection_update(index.get(_key(reference), ()))
-        by_peers = defaultdict(list)
-        for function in sorted(functions):
-            peers = tuple(
-                peer
-                for peer in _CORE_MODELS
-                if function in index.get((peer, dim, noise, mode, strategy), ())
-            )
-            if peers:
-                by_peers[peers].append(function)
-        for peers, matched in by_peers.items():
-            by_coverage[setting, mode, strategy, peers, tuple(matched)].append(model)
-
-    figures = [core] if core_panels else []
-    for (setting, mode, strategy, peers, functions), added_models in by_coverage.items():
-        panel = _overall_panel((*peers, *added_models), setting, mode, strategy, functions)
-        scope = "_".join(f"f{function}" for function in functions)
-        model_group = "_".join(model.replace(".", "-") for model in added_models)
-        figures.append(
-            CompactFigure(
-                "01_overall_models",
-                f"extended_{model_group}_{panel.spec.slug}_{scope}",
-                "Additional models compared with core models on their shared benchmark scope.",
-                _DESCRIPTIVE,
-                True,
-                (panel,),
-                function_profiles=True,
+def _overall_figure(index: dict, kind: FigureKind = "aggregate_ecdf") -> PublicationFigure:
+    panels = []
+    for noise, label in ((0.0, "Deterministic"), (0.2, "Noisy · σ=0.2")):
+        functions = _matching_functions(index, CORE_MODELS, 10, noise)
+        series = _series_for(index, CORE_MODELS, 10, noise, functions)
+        panels.append(
+            _panel(
+                f"{label} · D=10 · f={','.join(map(str, functions))}",
+                functions,
+                series,
+                strict_timeout=False,
             )
         )
-    return tuple(figures)
+    return PublicationFigure(
+        "01_overall_effectiveness.png",
+        kind,
+        "Descriptive Explicit Baseline comparison; some historical model timeout evidence is unknown. "
+        "Each panel uses the validated common function intersection.",
+        tuple(panels),
+        columns=2,
+    )
 
 
-def _configured_panels(
-    index: dict[SeriesKey, set[int]],
-    models: Sequence[str],
-    settings: Sequence[Setting],
+def _sweep_panels(
+    index: dict,
+    models: tuple[str, ...],
     *,
-    strategies: bool,
-) -> tuple[CompactPanel, ...]:
-    candidates: dict[Setting, tuple[CompactPanel, ...]] = {}
-    for dim, noise in settings:
-        panels = []
-        for model in models:
-            options = sorted(
-                {
-                    (mode, strategy)
-                    for name, d, n, mode, strategy in index
-                    if (model, dim, noise) == (name, d, n)
-                    and (mode == "explicit" if strategies else strategy == "baseline")
-                },
-            )
-            if len(options) < 2:
+    dimension: int,
+    levels: tuple[float, ...],
+    varying: Literal["noise", "dimension"],
+) -> tuple[FigurePanelSpec, ...]:
+    """Group sweep points by exact function coverage so unmatched scopes stay separate."""
+    by_coverage: dict[tuple[int, ...], list[SeriesSpec]] = defaultdict(list)
+    for level in levels:
+        dim, noise = (dimension, level) if varying == "noise" else (int(level), 0.2)
+        available_models = tuple(
+            model for model in models if index.get((model, dim, noise, "explicit", "baseline"))
+        )
+        if not available_models:
+            continue
+        for model in available_models:
+            matched = _matching_functions(index, (model,), dim, noise)
+            if not matched:
                 continue
-            series = tuple(
-                SeriesSpec(
-                    (strategy if strategies else mode).title(), model, mode, strategy, dim, noise
+            condition = f"σ={noise:g}" if varying == "noise" else f"D={dim}"
+            by_coverage[matched].extend(
+                _series_for(
+                    index,
+                    (model,),
+                    dim,
+                    noise,
+                    matched,
+                    condition_label=condition,
                 )
-                for mode, strategy in options
-            ) + _reference_series((dim, noise))
-            if matched := _matched_functions(index, series):
-                panels.append(
-                    _panel(
-                        f"{model_display_name(model)} · {dim}D · σ = {noise:g}",
-                        matched,
-                        series,
-                        slug=model,
-                        purpose="Within-model comparison across recorded configurations.",
-                    )
-                )
-        candidates[(dim, noise)] = tuple(panels)
-    return max(
-        candidates.items(),
-        key=lambda item: (len(item[1]), item[0] == (10, 0.2)),
-        default=((), ()),
-    )[1]
+            )
+    panels = []
+    for functions, series in sorted(by_coverage.items()):
+        # A reference point can be selected once for each available model at the same
+        # setting; remove exact duplicate source conditions while retaining all models.
+        unique = {}
+        for item in series:
+            unique[(item.label, item.model, item.dimension, item.noise_std)] = item
+        label = f"{dimension}D" if varying == "noise" else "σ=0.2"
+        panels.append(
+            _panel(
+                f"{label} · f={','.join(map(str, functions))}",
+                functions,
+                tuple(unique.values()),
+                strict_timeout=False,
+            )
+        )
+    return tuple(panels)
 
 
-def _function_matches(
-    index: dict[SeriesKey, set[int]], series: tuple[SeriesSpec, ...]
-) -> Iterable[tuple[tuple[int, ...], tuple[SeriesSpec, ...]]]:
-    """When levels lack a global intersection, group functions by the levels they share."""
-    if common := _matched_functions(index, series):
-        yield common, series
-        return
-    by_levels: dict[tuple[SeriesSpec, ...], list[int]] = defaultdict(list)
+def _noise_figure(index: dict, models: tuple[str, ...]) -> PublicationFigure:
+    panels = tuple(
+        panel
+        for dimension in (10, 50)
+        for panel in _sweep_panels(
+            index,
+            models,
+            dimension=dimension,
+            levels=tuple(
+                sorted({key[2] for key in index if key[0] in models and key[1] == dimension})
+            ),
+            varying="noise",
+        )
+    )
+    return PublicationFigure(
+        "02_noise_intensity.png",
+        "noise_final",
+        "Final ECDF attainment by noise coefficient; panels separate exact function coverage.",
+        panels,
+        columns=2,
+    )
+
+
+def _convergence_figure(index: dict, models: tuple[str, ...]) -> PublicationFigure:
+    panels = []
     for problem in CORE_PROBLEMS:
-        available = tuple(item for item in series if problem in index.get(_key(item), ()))
-        if len(available) >= 2:
-            by_levels[available].append(problem)
-    for available, problems in by_levels.items():
-        yield tuple(problems), available
+        available = tuple(
+            model
+            for model in models
+            if problem in index.get((model, 10, 0.2, "explicit", "baseline"), ())
+        )
+        refs = _reference_functions(index, 10, 0.2, candidates=(problem,))
+        series = _series_for(index, available, 10, 0.2, (problem,)) if refs else ()
+        if series:
+            panels.append(
+                _panel(f"f{problem} · D=10 · σ=0.2", (problem,), series, strict_timeout=False)
+            )
+    return PublicationFigure(
+        "03_landscape_convergence.png",
+        "convergence_profiles",
+        "Median clean best-so-far optimality gaps and interquartile ranges on each core function.",
+        tuple(panels),
+        columns=2,
+    )
 
 
-def _sweep_groups(
-    index: dict[SeriesKey, set[int]],
-    models: Sequence[str],
-    settings: Sequence[Setting],
-    *,
-    vary_noise: bool,
-) -> Iterable[tuple[str, str, str, tuple[CompactPanel, ...]]]:
-    sweep_groups: dict[float, list[Setting]] = defaultdict(list)
-    for setting in settings:
-        sweep_groups[setting[0 if vary_noise else 1]].append(setting)
-    for fixed, levels in sorted(sweep_groups.items()):
-        panels = []
-        panel_refs: dict[tuple[int, ...], set[SeriesSpec]] = defaultdict(set)
-        for model in models:
-            protocols = {(key[3], key[4]) for key in index if key[0] == model}
-            represented: set[Setting] = set()
-            for mode, strategy in sorted(
-                protocols, key=lambda protocol: (protocol != ("explicit", "baseline"), protocol)
-            ):
-                series = tuple(
-                    SeriesSpec(
-                        f"Champion · σ = {noise:g}" if vary_noise else f"Champion · {dim}D",
-                        model,
-                        mode,
-                        strategy,
-                        dim,
-                        noise,
-                    )
-                    for dim, noise in levels
-                    if index.get((model, dim, noise, mode, strategy), set()) & _CORE
-                )
-                if len(series) < 2:
-                    continue
-                matches = tuple(_function_matches(index, series))
-                covered = {
-                    (item.dimension, item.noise_std)
-                    for _, matching_series in matches
-                    for item in matching_series
-                }
-                if not covered - represented:
-                    continue
-                represented.update(covered)
-                for matched, champions in matches:
-                    level_labels = tuple(item.label.partition(" · ")[2] for item in champions)
-                    control = f"{fixed:g}D" if vary_noise else f"σ = {fixed:g}"
-                    subtitle = f"{control} · {mode.title()} {strategy}"
-                    if len(matches) > 1:
-                        subtitle += " · " + " / ".join(level_labels)
-                    panels.append(
-                        _panel(
-                            f"{model_display_name(model)} · {subtitle}",
-                            matched,
-                            champions,
-                            slug=f"{model}_{mode}_{strategy}_{len(panels) + 1}",
-                            purpose="Within-model sweep on the intersection of eligible functions.",
-                        )
-                    )
-                    references = tuple(
-                        ref
-                        for item, label in zip(champions, level_labels, strict=True)
-                        for ref in _reference_series(
-                            (item.dimension, item.noise_std), f" · {label}"
-                        )
-                        if set(matched) <= index.get(_key(ref), set())
-                    )
-                    if references:
-                        panel_refs[matched].update(references)
-        if panels:
-            if vary_noise:
-                folder = "05_noise_conditions"
-                slug = f"aggregate_noise_{fixed:g}d"
-                purpose = f"Compare noise coefficients at {fixed:g}D."
-            else:
-                folder = "06_dimensionality"
-                slug = f"aggregate_dimensions_sigma_{fixed:g}"
-                purpose = f"Compare dimensions at σ = {fixed:g}."
-            for matched, references in sorted(panel_refs.items()):
-                ordered_refs = tuple(
-                    sorted(references, key=lambda ref: (ref.dimension, ref.noise_std, ref.strategy))
-                )
-                panels.append(
-                    _panel(
-                        "References",
-                        matched,
-                        ordered_refs,
-                        slug="references_" + "_".join(map(str, matched)),
-                        purpose="Classical reference curves with the same eligible functions.",
-                    )
-                )
-            yield folder, slug, purpose, tuple(panels)
+def _high_noise_profiles(index: dict, models: tuple[str, ...]) -> PublicationFigure:
+    claude = tuple(model for model in models if "claude-sonnet-5-5" in model.casefold())
+    candidates = tuple(model for model in (LUNA, *claude) if model in models)
+    panels = []
+    for noise in NOISE_LEVELS:
+        dimension = 10
+        available = tuple(
+            model
+            for model in candidates
+            if index.get((model, dimension, noise, "explicit", "baseline"))
+        )
+        functions = _matching_functions(index, available, dimension, noise, candidates=(8,))
+        series = _series_for(index, available, dimension, noise, functions)
+        panels.append(
+            _panel(
+                f"Rosenbrock · D=10 · σ={noise:g}",
+                functions,
+                series,
+                strict_timeout=True,
+            )
+        )
+    return PublicationFigure(
+        "04_high_noise_rosenbrock.png",
+        "high_noise_profiles",
+        "Rosenbrock convergence for Luna, eligible Claude champions, and classical references.",
+        tuple(panels),
+        columns=3,
+    )
 
 
 class PublicationPlanner:
-    """Build compact comparisons and supplementary figures by publication group."""
+    """Build the eight figures requested for the thesis experiments chapter."""
 
     def __init__(self, discovery: Discovery) -> None:
         self.discovery = discovery
-        self._condition_index: dict[SeriesKey, set[int]] = defaultdict(set)
-        models = set()
-        settings = set()
-        for condition in discovery.eligible:
-            self._condition_index[
-                condition.model,
-                condition.dimension,
-                condition.noise_std,
-                condition.mode,
-                condition.strategy,
-            ].add(condition.problem_id)
-            if not condition.is_reference:
-                models.add(condition.model)
-                settings.add((condition.dimension, condition.noise_std))
-        self._models = tuple(sorted(models))
-        self._settings = tuple(sorted(settings))
-        self._specifications = self._comparison_plan()
+        self.index = _condition_index(discovery)
+        self.models = _investigated_models(discovery)
 
-    def _comparison_plan(self) -> tuple[FigureSpec, ...]:
-        """Return the declared figures and extend Luna profiles with validated noise levels."""
-        discovery = self.discovery
-        specs = (*_model_comparisons(), *_within_models(), *_suite("explicit"), *_suite("implicit"))
-        if discovery is not None:
-            template = next(
-                spec
-                for spec in specs
-                if spec.folder == "05_noise_conditions" and spec.slug == "luna_f08"
+    def build(self) -> tuple[PublicationFigure, ...]:
+        """Return exactly eight figure specifications, with conditions from validation only."""
+        if not self.discovery.eligible:
+            raise ValueError(
+                "No validated benchmark conditions are available for publication figures"
             )
-            references = {
-                (item.model, item.dimension, item.noise_std)
-                for item in discovery.eligible
-                if item.problem_id == 8 and item.is_reference
-            }
-            profiles = []
-            for dim in (10, 50):
-                for mode in ("explicit", "implicit"):
-                    levels = sorted(
-                        {
-                            item.noise_std
-                            for item in discovery.eligible
-                            if item.model == LUNA
-                            and item.problem_id == 8
-                            and item.dimension == dim
-                            and item.mode == mode
-                            and item.strategy == "baseline"
-                        }
-                    )
-                    if len(levels) < 2:
-                        continue
-                    series = tuple(
-                        item
-                        for noise in levels
-                        for item in (
-                            SeriesSpec("GPT-6 Luna", LUNA, mode, "baseline", dim, noise),
-                            *(
-                                ref
-                                for ref in _baselines(dim, noise)
-                                if (ref.strategy, dim, noise) in references
-                            ),
-                        )
-                    )
-                    profiles.append(
-                        replace(
-                            template,
-                            slug=f"luna_f08_{dim}d_{mode}",
-                            series=series,
-                            purpose=f"GPT-6 Luna: {dim}D {mode.title()} baseline across validated noise levels.",
-                        )
-                    )
-            if profiles:
-                specs = tuple(spec for spec in specs if spec is not template) + tuple(profiles)
-        return tuple(sorted(specs, key=lambda spec: spec.folder))
-
-    def _compact_figures(self) -> tuple[CompactFigure, ...]:
-        """Select common functions by provenance only, never by optimizer outcomes."""
-        index = self._condition_index
-        model_order, setting_order = self._models, self._settings
-        groups = (
-            (
-                "03_prompt_strategies",
-                "aggregate_strategies",
-                "Compare available explicit prompt strategies in a separate panel per model.",
-                _configured_panels(index, model_order, setting_order, strategies=True),
+        figures = [
+            _overall_figure(self.index),
+            _noise_figure(self.index, self.models),
+            _convergence_figure(self.index, self.models),
+            _high_noise_profiles(self.index, self.models),
+            PublicationFigure(
+                "05_dimensionality.png",
+                "dimension_final",
+                "Final ECDF attainment across dimensions at σ=0.2.",
+                _sweep_panels(
+                    self.index,
+                    self.models,
+                    dimension=10,
+                    levels=DIMENSIONS,
+                    varying="dimension",
+                ),
+                columns=3,
             ),
-            (
-                "04_environment_information",
-                "aggregate_modes",
-                "Compare Implicit and Explicit baseline in a separate panel per model.",
-                _configured_panels(index, model_order, setting_order, strategies=False),
-            ),
-            *_sweep_groups(index, model_order, setting_order, vary_noise=True),
-            *_sweep_groups(index, model_order, setting_order, vary_noise=False),
-        )
-        return _overall_figures(index, model_order) + tuple(
-            CompactFigure(folder, slug, purpose, _DESCRIPTIVE, True, panels)
-            for folder, slug, purpose, panels in groups
-            if panels
-        )
+        ]
 
-    def build(self) -> tuple[tuple[FigureSpec, ...], tuple[CompactFigure, ...]]:
-        """Return revised supplementary specifications and compact figures."""
-        return self._specifications, self._compact_figures()
+        full_functions = _matching_functions(
+            self.index, (QWEN3,), 10, 0.2, candidates=EXTENDED_PROBLEMS
+        )
+        full_series = _series_for(
+            self.index, (QWEN3,), 10, 0.2, full_functions, candidates=EXTENDED_PROBLEMS
+        )
+        full_panel = _panel(
+            f"Qwen3-Coder-Next · D=10 · σ=0.2 · n={len(full_functions)} functions",
+            full_functions,
+            full_series,
+        )
+        figures.append(
+            PublicationFigure(
+                "06_full_suite.png",
+                "aggregate_ecdf",
+                "Equal-function ECDF across the validated Qwen3 and reference function suite.",
+                (full_panel,),
+                columns=1,
+            )
+        )
+        figures.append(
+            PublicationFigure(
+                "07_function_families.png",
+                "family_bars",
+                "Final family ECDF attainment reusing the full-suite trials and targets.",
+                (full_panel,),
+                columns=1,
+                family_groups=FAMILIES,
+            )
+        )
+        figures.append(_high_noise_comparison(self.index, self.models))
+        return tuple(figures)
+
+
+def _high_noise_comparison(index: dict, models: tuple[str, ...]) -> PublicationFigure:
+    claude = tuple(model for model in models if "claude-sonnet-5-5" in model.casefold())
+    requested = tuple(model for model in (LUNA, *claude) if model in models)
+    panels = []
+    for dimension in (10, 50):
+        for noise in NOISE_LEVELS:
+            available = tuple(
+                model
+                for model in requested
+                if index.get((model, dimension, noise, "explicit", "baseline"))
+            )
+            functions = _matching_functions(index, available, dimension, noise)
+            series = _series_for(index, available, dimension, noise, functions)
+            panels.append(
+                _panel(
+                    f"D={dimension} · σ={noise:g} · f={','.join(map(str, functions))}",
+                    functions,
+                    series,
+                    strict_timeout=True,
+                )
+            )
+    return PublicationFigure(
+        "08_high_noise_comparison.png",
+        "aggregate_ecdf",
+        "Luna, validated Claude conditions, and references on matched functions.",
+        tuple(panels),
+        columns=3,
+    )

@@ -58,7 +58,7 @@ class PublicationPanel:
         name = BBOBFunction.get_name(self.problem_id)
         landscape = BBOBFunction.get_class(self.problem_id)
         detail = f"{landscape} · {self.label}" if self.label else landscape
-        return f"{name}<br><sup>{detail}</sup>"
+        return f"f{self.problem_id} · {name}<br><sup>{detail}</sup>"
 
 
 def _panel_key(panel: PublicationPanel) -> tuple:

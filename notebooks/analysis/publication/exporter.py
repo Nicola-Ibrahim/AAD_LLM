@@ -3,14 +3,13 @@
 import csv
 import gzip
 import json
-import re
+import shutil
 import struct
-import warnings
 import zlib
 from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 import numpy as np
 import plotly.io as pio
@@ -23,10 +22,11 @@ from notebooks.analysis.publication.analysis import (
 )
 from notebooks.analysis.publication.data import Discovery, PublicationData
 from notebooks.analysis.publication.plan import (
-    CompactFigure,
+    CORE_PROBLEMS,
+    FigurePanelSpec,
+    PublicationFigure,
     PublicationPlanner,
     SeriesSpec,
-    family_panels,
 )
 from notebooks.analysis.publication.render import FigureRenderer
 
@@ -67,36 +67,9 @@ _FAILURE = (
 class PublicationExporter:
     """Export publication figures and their evidence from saved benchmark data."""
 
-    def __init__(self, root: Path, *, output: Path | None = None, pdf: bool = False) -> None:
+    def __init__(self, root: Path, *, output: Path | None = None) -> None:
         self.root = root.resolve()
         self.output = (output or self.root / "results" / "thesis_figures").resolve()
-        self.pdf = pdf
-
-    @staticmethod
-    def _mode_filename_token(series: tuple[SeriesSpec, ...]) -> str | None:
-        modes = {item.mode for item in series if item.mode is not None}
-        if not modes:
-            return None
-        return "explicit_vs_implicit" if len(modes) > 1 else next(iter(modes))
-
-    @staticmethod
-    def _png_destination(
-        folder: Path,
-        slug: str,
-        kind: str,
-        reserved: set[Path],
-        *,
-        mode: str | None = None,
-    ) -> Path:
-        """Reserve each output path before rendering so a collision cannot overwrite a figure."""
-        stem = re.sub(r"(?<=\d)\.(?=\d)", "d", slug)
-        if mode and not all(token in stem.split("_") for token in mode.split("_")):
-            stem = f"{stem}_{mode}"
-        path = folder / f"{stem}_{kind}.png"
-        if path in reserved:
-            raise ValueError(f"Duplicate figure output path: {path}")
-        reserved.add(path)
-        return path
 
     @staticmethod
     def _write_png(figure, path: Path) -> Path:
@@ -121,14 +94,6 @@ class PublicationExporter:
         path.write_bytes(b"".join(chunks))
         return path
 
-    @staticmethod
-    def _write_pdf(figure, path: Path) -> None:
-        """Write a vector copy without invalidating a successful PNG."""
-        try:
-            figure.write_image(path)
-        except (OSError, ValueError, RuntimeError) as error:
-            warnings.warn(f"Could not export {path}: {error}", stacklevel=2)
-
     def _validate_successful_paths(self, rows: list[dict]) -> None:
         successful = [row for row in rows if row["status"] == "exported"]
         paths = [(self.root / row["path"]).resolve() for row in successful]
@@ -138,13 +103,10 @@ class PublicationExporter:
             if (
                 not path.is_relative_to(self.output)
                 or path.suffix.lower() != ".png"
-                or not path.name.endswith(f"_{row['kind']}.png")
+                or path.name != row["filename"]
                 or not path.is_file()
             ):
-                raise ValueError(
-                    f"A successful {row['kind']} manifest entry does not map to an existing PNG: "
-                    f"{row['path']}"
-                )
+                raise ValueError(f"A successful manifest entry does not map to its PNG: {row}")
 
     @staticmethod
     def _write_csv(path: Path, fields: tuple[str, ...], rows: list[dict]) -> None:
@@ -153,7 +115,7 @@ class PublicationExporter:
             writer.writeheader()
             writer.writerows(rows)
 
-    def _write_inventory(self, data: PublicationData, discovery: Discovery) -> None:
+    def _write_inventory(self, data: PublicationData, discovery: Discovery, output: Path) -> None:
         coverage, inventory, failures = data.inventory_records(discovery)
         metrics = (
             "synthesis_runs",
@@ -163,168 +125,305 @@ class PublicationExporter:
             "benchmark_trials",
             "failed_trials",
         )
-        self._write_csv(self.output / "experimental_coverage.csv", _CONDITION + metrics, coverage)
+        self._write_csv(output / "experimental_coverage.csv", _CONDITION + metrics, coverage)
         self._write_csv(
-            self.output / "experimental_inventory.csv",
+            output / "experimental_inventory.csv",
             ("model", *metrics, "failed_trials_excluded"),
             inventory,
         )
-        self._write_csv(self.output / "benchmark_failures.csv", _CONDITION + _FAILURE, failures)
+        self._write_csv(output / "benchmark_failures.csv", _CONDITION + _FAILURE, failures)
 
-    def _export_compact_figures(
-        self,
-        data: PublicationData,
-        figures: tuple[CompactFigure, ...],
+    @staticmethod
+    def _panel_inputs(data: PublicationData, figure: PublicationFigure):
+        grouped = {}
+        sources = []
+        specifications = {}
+        for specification in figure.panels:
+            if specification.title in grouped:
+                raise ValueError(
+                    f"Duplicate panel title in {figure.filename}: {specification.title}"
+                )
+            panels, evidence = data.prepare_figure(specification)
+            grouped[specification.title] = panels
+            specifications[specification.title] = specification
+            sources.extend({**item, "panel": specification.title} for item in evidence)
+        if not grouped:
+            raise ValueError(f"No eligible panels are available for {figure.filename}")
+        return grouped, specifications, sources
+
+    @staticmethod
+    def _render_figure(
+        figure_spec: PublicationFigure,
+        panel_inputs,
+        prepared,
         analysis: PublicationAnalysis,
         renderer: FigureRenderer,
-        reserved: set[Path],
-    ) -> list[dict]:
-        rows = []
-        for spec in figures:
-            folder = self.output / spec.folder
-            folder.mkdir(parents=True, exist_ok=True)
-            base = {
-                "group": spec.folder,
-                "figure": spec.slug,
-                "kind": "aggregate_ecdf",
-                "purpose": spec.purpose,
-                "limitation": spec.limitation,
-                "functions": ";".join(
-                    map(
-                        str,
-                        sorted(
-                            {problem for panel in spec.panels for problem in panel.spec.problem_ids}
-                        ),
-                    )
+    ):
+        all_panels = [panel for group in panel_inputs.values() for panel in group]
+        aggregates = analysis.aggregate_panels(panel_inputs, prepared)
+        if figure_spec.kind == "aggregate_ecdf":
+            figure, _ = renderer.build_compact_ecdf(
+                panel_inputs, prepared, aggregates, budget=DEFAULT_BUDGET
+            )
+            return figure, {}
+        if figure_spec.kind == "noise_final":
+            figure = renderer.build_condition_sweep(
+                aggregates,
+                x_prefix="σ",
+                x_title="Noise coefficient σ",
+                categories=sorted(
+                    {item.noise_std for panel in figure_spec.panels for item in panel.series}
                 ),
-                "budget": DEFAULT_BUDGET,
-                "trial_schedule": "Instances 2–21 paired with seeds 44–63",
-                "comparison_policy": (
-                    "descriptive" if spec.descriptive else "matched generated execution constraints"
+                columns=figure_spec.columns,
+            )
+            return figure, {}
+        if figure_spec.kind == "dimension_final":
+            figure = renderer.build_condition_sweep(
+                aggregates,
+                x_prefix="D",
+                x_title="Problem dimension D",
+                categories=sorted(
+                    {item.dimension for panel in figure_spec.panels for item in panel.series}
                 ),
-                "plan_version": "v3",
-                "target_rule": TARGET_RULE + " Aggregate ECDFs weight functions equally.",
+                columns=figure_spec.columns,
+            )
+            return figure, {}
+        if figure_spec.kind in {"convergence_profiles", "high_noise_profiles"}:
+            figure, _, _ = renderer.build_profiles(
+                all_panels,
+                prepared,
+                budget=DEFAULT_BUDGET,
+                columns=figure_spec.columns,
+            )
+            return figure, {}
+        if figure_spec.kind == "family_bars":
+            groups = {
+                title: tuple(panel for panel in all_panels if panel.problem_id in functions)
+                for title, functions in figure_spec.family_groups
             }
-            panel_metadata = {}
-            panel_inputs = {}
-            mode_by_panel = {}
-            sources = []
-            try:
-                for panel in spec.panels:
-                    if panel.title in panel_inputs:
-                        raise ValueError(f"Duplicate display panel title: {panel.title}")
-                    inputs, evidence = data.prepare_figure(panel.spec)
-                    panel_inputs[panel.title] = inputs
-                    mode_by_panel[panel.title] = self._mode_filename_token(panel.spec.series)
-                    panel_metadata[panel.title] = {
-                        "functions": panel.spec.problem_ids,
-                        "purpose": panel.spec.purpose,
-                        "limitation": panel.spec.limitation,
-                        "strict_timeout": panel.spec.strict_timeout,
-                    }
-                    sources.extend({**source, "panel": panel.title} for source in evidence)
-                prepared = analysis.prepare(
-                    [panel for group in panel_inputs.values() for panel in group],
-                    distinct_series=True,
-                )
-                aggregates = analysis.aggregate_panels(panel_inputs, prepared)
-                figure, targets = renderer.build_compact_ecdf(
-                    panel_inputs, prepared, aggregates, budget=DEFAULT_BUDGET
-                )
-            except ValueError as error:
-                rows.append(base | {"status": "skipped", "reason": str(error), "path": ""})
-                continue
-            base.update(
-                compact_panels=json.dumps(panel_metadata),
-                targets=json.dumps(targets),
-                sources=json.dumps(sources, default=str, sort_keys=True),
-            )
-            all_modes = tuple(item for panel in spec.panels for item in panel.spec.series)
-            destination = self._png_destination(
-                folder,
-                spec.slug,
-                "aggregate_ecdf",
-                reserved,
-                mode=self._mode_filename_token(all_modes),
-            )
-            written = self._write_figure(figure, destination, base)
-            rows.append(written)
-            if written["status"] != "exported":
-                continue
-            if spec.function_profiles:
-                profile_dir = self.output / "02_function_profiles"
-                profile_dir.mkdir(exist_ok=True)
-                for index, (title, inputs) in enumerate(panel_inputs.items(), start=1):
-                    slug = f"{spec.slug}_{index:02d}"
-                    profile_prepared = analysis.prepare(inputs, targets)
-                    convergence, ecdf, arrays = renderer.build_profiles(
-                        inputs, profile_prepared, budget=DEFAULT_BUDGET
-                    )
-                    profile_sources = [source for source in sources if source["panel"] == title]
-                    panel = panel_metadata[title]
-                    profile = base | {
-                        "group": profile_dir.name,
-                        "figure": slug,
-                        "functions": ";".join(map(str, panel["functions"])),
-                        "purpose": f"{spec.purpose} {title}",
-                        "comparison_policy": "matched generated execution constraints"
-                        if panel["strict_timeout"]
-                        else "descriptive",
-                        "compact_panels": "",
-                        "targets": json.dumps(arrays),
-                        "sources": json.dumps(profile_sources, default=str, sort_keys=True),
-                    }
-                    for kind, profile_figure in (("convergence", convergence), ("ecdf", ecdf)):
-                        destination = self._png_destination(
-                            profile_dir, slug, kind, reserved, mode=mode_by_panel[title]
-                        )
-                        rows.append(
-                            self._write_figure(
-                                profile_figure,
-                                destination,
-                                profile | {"kind": kind},
-                            )
-                        )
-        return rows
+            family_aggregates = analysis.aggregate_panels(groups, prepared)
+            return renderer.build_family_bars(family_aggregates), {
+                title: functions for title, functions in figure_spec.family_groups
+            }
+        raise ValueError(f"Unsupported publication figure type: {figure_spec.kind}")
 
-    def _write_figure(self, figure, destination: Path, metadata: dict) -> dict:
-        """Write one PNG and optional PDF, recording PNG success as the artifact status."""
-        try:
-            path = self._write_png(figure, destination)
-        except (OSError, ValueError, RuntimeError) as error:
-            return metadata | {"status": "export failed", "reason": str(error), "path": ""}
-        if self.pdf:
-            self._write_pdf(figure, path.with_suffix(".pdf"))
-        return metadata | {
-            "status": "exported",
-            "reason": "",
-            "path": str(path.relative_to(self.root)),
+    @staticmethod
+    def _row_metadata(
+        figure: PublicationFigure,
+        panel_specs,
+        sources: list[dict],
+        targets: dict[int, list[float]],
+        aggregate_groups: dict[str, tuple[int, ...]],
+    ) -> dict:
+        functions = sorted({problem for panel in figure.panels for problem in panel.problem_ids})
+        panels = {
+            title: {"functions": specification.problem_ids}
+            for title, specification in panel_specs.items()
+        }
+        return {
+            "group": "publication",
+            "figure": Path(figure.filename).stem,
+            "filename": figure.filename,
+            "kind": figure.kind,
+            "purpose": figure.purpose,
+            "limitation": "",
+            "functions": ";".join(map(str, functions)),
+            "budget": DEFAULT_BUDGET,
+            "trial_schedule": "Instances 2–21 paired with seeds 44–63",
+            "comparison_policy": (
+                "matched generated execution constraints"
+                if all(panel.strict_timeout for panel in figure.panels)
+                else "descriptive; recorded execution constraints may differ"
+            ),
+            "plan_version": "v4",
+            "compact_panels": "" if figure.kind == "family_bars" else json.dumps(panels),
+            "aggregate_groups": json.dumps(aggregate_groups),
+            "targets": json.dumps(targets),
+            "target_rule": TARGET_RULE + " Aggregate ECDFs weight functions equally.",
+            "sources": json.dumps(sources, default=str, sort_keys=True),
         }
 
+    def _write_prompt_environment_statistics(
+        self,
+        data: PublicationData,
+        discovery: Discovery,
+        analysis: PublicationAnalysis,
+        output: Path,
+    ) -> None:
+        """Export table values for Explicit scaffolds and Explicit/Implicit modes."""
+        eligible = [item for item in discovery.eligible if not item.is_reference]
+        configurations: dict[tuple[str, str, str], list[SeriesSpec]] = defaultdict(list)
+        for condition in eligible:
+            if condition.dimension != 10 or condition.noise_std != 0.2:
+                continue
+            if "deepseek" in condition.model.casefold():
+                continue
+            if condition.mode == "explicit":
+                comparison = "prompt_scaffold"
+                label = condition.strategy.replace("_", " ").title()
+            elif condition.strategy == "baseline":
+                comparison = "environment_information"
+                label = condition.mode.title()
+            else:
+                continue
+            configurations[condition.model, comparison, label].append(
+                SeriesSpec(
+                    label,
+                    condition.model,
+                    condition.mode,
+                    condition.strategy,
+                    condition.dimension,
+                    condition.noise_std,
+                )
+            )
+
+        grouped_conditions: dict[tuple[str, str], dict[str, SeriesSpec]] = defaultdict(dict)
+        for (model, comparison, label), entries in configurations.items():
+            grouped_conditions[model, comparison][label] = entries[0]
+
+        panel_inputs = {}
+        panel_configs = {}
+        all_sources = {}
+        for (model, comparison), selected in sorted(grouped_conditions.items()):
+            series = tuple(selected.values())
+            references = tuple(
+                SeriesSpec(label, None, None, strategy, 10, 0.2)
+                for strategy, label in (("cmaes", "CMA-ES"), ("de", "DE"), ("pso", "PSO"))
+            )
+            functions = set(CORE_PROBLEMS)
+            for item in series:
+                functions.intersection_update(
+                    condition.problem_id
+                    for condition in discovery.eligible
+                    if (
+                        condition.model,
+                        condition.dimension,
+                        condition.noise_std,
+                        condition.mode,
+                        condition.strategy,
+                    )
+                    == (item.model, 10, 0.2, item.mode, item.strategy)
+                )
+            for strategy in ("cmaes", "de", "pso"):
+                functions.intersection_update(
+                    condition.problem_id
+                    for condition in discovery.eligible
+                    if (
+                        condition.model,
+                        condition.dimension,
+                        condition.noise_std,
+                        condition.strategy,
+                    )
+                    == (strategy, 10, 0.2, strategy)
+                )
+            function_ids = tuple(sorted(functions))
+            if not function_ids:
+                continue
+            title = f"{model} · {comparison}"
+            specification = FigurePanelSpec(
+                title,
+                function_ids,
+                (*series, *references),
+                strict_timeout=False,
+            )
+            panels, evidence = data.prepare_figure(specification)
+            panel_inputs[title] = panels
+            panel_configs[title] = (model, comparison, selected, function_ids)
+            all_sources[title] = evidence
+
+        rows = []
+        for comparison in ("prompt_scaffold", "environment_information"):
+            inputs = {
+                title: panels
+                for title, panels in panel_inputs.items()
+                if panel_configs[title][1] == comparison
+            }
+            if not inputs:
+                continue
+            prepared = analysis.prepare(
+                [panel for group in inputs.values() for panel in group], distinct_series=True
+            )
+            aggregates = analysis.aggregate_panels(inputs, prepared)
+            for title, curves in aggregates.items():
+                model, _, selected, function_ids = panel_configs[title]
+                per_function = {}
+                for function in function_ids:
+                    source_panel = next(
+                        panel for panel in inputs[title] if panel.problem_id == function
+                    )
+                    per_function[function] = {
+                        label: float(prepared.statistics_for(source_panel, label).ecdf[-1])
+                        for label in selected
+                    }
+                for label, series in selected.items():
+                    rows.append(
+                        {
+                            "model": model,
+                            "comparison": comparison,
+                            "mode": series.mode,
+                            "strategy": series.strategy,
+                            "dimension": 10,
+                            "noise_std": 0.2,
+                            "function_ids": ";".join(map(str, function_ids)),
+                            "trial_count_per_function": 20,
+                            "aggregate_final_ecdf_fraction": float(curves[label][-1]),
+                            "aggregate_final_ecdf_percent": float(curves[label][-1] * 100),
+                            "per_function_final_ecdf": json.dumps(
+                                {
+                                    function: per_function[function][label]
+                                    for function in function_ids
+                                }
+                            ),
+                            "targets_by_function": json.dumps(
+                                {function: prepared.targets[function] for function in function_ids}
+                            ),
+                            "source_provenance": json.dumps(
+                                [
+                                    source
+                                    for source in all_sources[title]
+                                    if source["label"] == label
+                                ],
+                                default=str,
+                                sort_keys=True,
+                            ),
+                        }
+                    )
+        fields = (
+            "model",
+            "comparison",
+            "mode",
+            "strategy",
+            "dimension",
+            "noise_std",
+            "function_ids",
+            "trial_count_per_function",
+            "aggregate_final_ecdf_fraction",
+            "aggregate_final_ecdf_percent",
+            "per_function_final_ecdf",
+            "targets_by_function",
+            "source_provenance",
+        )
+        self._write_csv(output / "prompt_environment_statistics.csv", fields, rows)
+
     def export_all(self) -> Path:
-        """Export the authoritative compact figure plan and all associated artifacts."""
-        destination = self.export_figures()
-        manifest = destination / "figure_manifest.csv"
-        try:
-            self.export_curves(manifest)
-        except ValueError as error:
-            if not str(error).startswith("No exported figures found in "):
-                raise
-        return destination
+        """Export the eight figures and complete numerical evidence package."""
+        return self.export_figures()
 
     def export_figures(self) -> Path:
-        """Export figures, catalog, evidence, and reports without numerical JSON reconstruction."""
-        root = self.root
-        output = self.output
+        """Render, validate, and replace the publication PNG set from saved traces."""
+        self.output.mkdir(parents=True, exist_ok=True)
         pio.defaults.mathjax = None
-        data = PublicationData(root)
-        output.mkdir(parents=True, exist_ok=True)
+        data = PublicationData(self.root)
         discovery = data.discover()
         analysis = PublicationAnalysis(DEFAULT_BUDGET)
         renderer = FigureRenderer()
-        plan_version = "v3"
+        figures = PublicationPlanner(discovery).build()
+        expected_names = [figure.filename for figure in figures]
+        if len(expected_names) != 8 or len(set(expected_names)) != 8:
+            raise ValueError("The publication planner must return exactly eight unique filenames.")
+
         catalog = {
-            "plan_version": plan_version,
+            "plan_version": "v4",
             "eligible": [
                 {
                     **condition.metadata,
@@ -340,147 +439,118 @@ class PublicationExporter:
             ],
             "excluded": discovery.excluded,
         }
-        (output / "figure_catalog.json").write_text(
-            json.dumps(catalog, default=str, indent=2), encoding="utf-8"
-        )
-        self._write_inventory(data, discovery)
-        specs, compact_figures = PublicationPlanner(discovery).build()
-        reserved: set[Path] = set()
-        rows = self._export_compact_figures(data, compact_figures, analysis, renderer, reserved)
-        for spec in specs:
-            families = family_panels(spec)
-            group = spec.folder
-            if spec.kinds != ("aggregate_ecdf",):
-                group = f"supplement/{group}"
-            folder = output / group
-            folder.mkdir(parents=True, exist_ok=True)
-            base = {
-                "group": group,
-                "figure": spec.slug,
-                "purpose": spec.purpose,
-                "limitation": spec.limitation,
-                "functions": ";".join(map(str, spec.problem_ids)),
-                "budget": DEFAULT_BUDGET,
-                "trial_schedule": "Instances 2–21 paired with seeds 44–63",
-                "comparison_policy": "matched generated execution constraints"
-                if spec.strict_timeout
-                else "descriptive",
-                "sources": "",
-                "targets": "",
-                "target_rule": "",
-            }
-            base.update(plan_version=plan_version, aggregate_groups=json.dumps(families))
-            try:
-                panels, evidence = data.prepare_figure(spec)
-                base["sources"] = json.dumps(evidence, default=str, sort_keys=True)
-                prepared = analysis.prepare(panels)
-                if spec.kinds == ("aggregate_ecdf",):
-                    aggregate_groups = families or {
-                        "All selected functions": tuple(panel.problem_id for panel in panels)
-                    }
-                    by_group = {
-                        name: tuple(panel for panel in panels if panel.problem_id in functions)
-                        for name, functions in aggregate_groups.items()
-                    }
-                    aggregates = analysis.aggregate_panels(by_group, prepared)
-                    aggregate, targets = renderer.build_aggregate_ecdf(
-                        panels,
-                        prepared,
-                        aggregates,
-                        budget=DEFAULT_BUDGET,
-                        families=families,
-                    )
-                    figures = {"aggregate_ecdf": aggregate}
-                else:
-                    convergence, ecdf, targets = renderer.build_profiles(
-                        panels, prepared, budget=DEFAULT_BUDGET
-                    )
-                    figures = {"convergence": convergence, "ecdf": ecdf}
-            except ValueError as error:
-                for kind in spec.kinds:
-                    rows.append(
-                        base | {"kind": kind, "status": "skipped", "reason": str(error), "path": ""}
-                    )
-                continue
-            for kind in spec.kinds:
-                details = base | {
-                    "kind": kind,
-                    "targets": json.dumps(targets),
-                    "target_rule": TARGET_RULE + " Aggregate ECDFs weight functions equally.",
-                }
-                destination = self._png_destination(
-                    folder,
-                    spec.slug,
-                    kind,
-                    reserved,
-                    mode=self._mode_filename_token(spec.series),
-                )
-                rows.append(self._write_figure(figures[kind], destination, details))
 
-        self._validate_successful_paths(rows)
-        fields = list(dict.fromkeys(field for row in rows for field in row))
-        with (output / "figure_manifest.csv").open("w", encoding="utf-8", newline="") as stream:
-            writer = csv.DictWriter(stream, fieldnames=fields)
-            writer.writeheader()
-            writer.writerows(rows)
-        report = [
-            "# Publication figure report",
-            "",
-            f"Exported at {datetime.now(UTC).isoformat()}",
-            "",
-            f"Files exported: {sum(row['status'] == 'exported' for row in rows)}",
-            "",
-            "Generated optimizer comparisons require matching recorded execution constraints unless marked "
-            "descriptive. Classical timeout or execution metadata may be unavailable and is identified "
-            "in the manifest. Each optimizer uses the recorded instance and seed pairs.",
-            "",
-            CONVERGENCE_RULE,
-            "",
-            *(
-                [
-                    f"Validated conditions: {len(discovery.eligible)}.",
-                    f"Excluded provenance artifacts: {len(discovery.excluded)}. "
-                    "The figure catalog lists each exclusion and its validation evidence.",
-                    "Inventory trial and failure totals use eligible native champion conditions. "
-                    "The inventory separately counts failures from excluded conditions. "
-                    "The failure export identifies whether its source condition was eligible.",
-                    "",
-                    "## Trial trace alignment findings",
-                    "",
-                    *(
-                        f"- {item.metadata['provenance_path']}: recovered the scheduled trial traces "
-                        f"from {item.metadata['trace_recovery']['ioh_trace_count']} logged runs "
-                        "using validated provenance indices. See the catalog for selected indices."
-                        for item in discovery.eligible
-                        if "trace_recovery" in item.metadata
-                    ),
-                    *(
-                        f"- {item['provenance_path']}: {item['reason']}"
-                        for item in discovery.excluded
-                        if item.get("validation_details")
-                        or "misaligned" in str(item["reason"]).lower()
-                        or "missing trace" in str(item["reason"]).lower()
-                    ),
-                    "",
-                ]
-            ),
-            "## Skipped or failed exports",
-            "",
-            *(
-                f"- {row['group']}/{row['figure']} ({row['kind']}): {row['reason']}"
-                for row in rows
-                if row["status"] != "exported"
-            ),
-        ]
-        (output / "figure_report.md").write_text("\n".join(report) + "\n", encoding="utf-8")
-        (output / "README.md").write_text(
-            "# Publication figures\n\n"
-            "The numbered directories contain the main figures, as 300 DPI PNGs. "
-            "The appendix contains per-function profiles. Use figure_manifest.csv for the source evidence "
-            "and target arrays, and figure_report.md for omitted figures.\n",
-            encoding="utf-8",
-        )
-        return output
+        with TemporaryDirectory(prefix=".publication-stage-", dir=self.output) as stage_name:
+            stage = Path(stage_name)
+            (stage / "figure_catalog.json").write_text(
+                json.dumps(catalog, default=str, indent=2), encoding="utf-8"
+            )
+            self._write_inventory(data, discovery, stage)
+            analysis_rows = []
+            for figure_spec in figures:
+                panel_inputs, panel_specs, sources = self._panel_inputs(data, figure_spec)
+                all_panels = [panel for group in panel_inputs.values() for panel in group]
+                prepared = analysis.prepare(all_panels, distinct_series=True)
+                plot, aggregate_groups = self._render_figure(
+                    figure_spec, panel_inputs, prepared, analysis, renderer
+                )
+                details = self._row_metadata(
+                    figure_spec,
+                    panel_specs,
+                    sources,
+                    prepared.targets,
+                    aggregate_groups,
+                )
+                destination = stage / figure_spec.filename
+                try:
+                    self._write_png(plot, destination)
+                except (OSError, ValueError, RuntimeError) as error:
+                    raise RuntimeError(
+                        f"Could not render {figure_spec.filename}: {error}"
+                    ) from error
+                details.update(
+                    status="exported",
+                    reason="",
+                    path=str(destination.relative_to(self.root)),
+                )
+                analysis_rows.append(details)
+
+            if len(analysis_rows) != 8:
+                raise ValueError(f"Expected eight figure rows; generated {len(analysis_rows)}.")
+            self._validate_successful_paths(analysis_rows)
+            self._write_prompt_environment_statistics(data, discovery, analysis, stage)
+            manifest_path = stage / "figure_manifest.csv"
+            fields = tuple(dict.fromkeys(field for row in analysis_rows for field in row))
+            self._write_csv(manifest_path, fields, analysis_rows)
+            self.export_curves(manifest_path, stage / "figure_curves.json.gz")
+
+            report = [
+                "# Publication figure report",
+                "",
+                f"Exported at {datetime.now(UTC).isoformat()}",
+                "",
+                "Exactly eight PNG figures were generated from validated benchmark traces.",
+                f"Validated conditions: {len(discovery.eligible)}.",
+                f"Excluded provenance artifacts: {len(discovery.excluded)}.",
+                "See figure_catalog.json for per-condition validation and exclusions.",
+                "Comparisons marked descriptive retain differences or missing execution-constraint metadata.",
+                "Classical reference timeouts are not assumed to match generated optimizer timeouts.",
+                "",
+                OBSERVATION_RULE,
+                "",
+                CONVERGENCE_RULE,
+                "",
+                *(
+                    f"- {item['provenance_path']}: {item['reason']}"
+                    for item in discovery.excluded
+                    if item.get("validation_details")
+                    or "misaligned" in str(item["reason"]).lower()
+                    or "missing trace" in str(item["reason"]).lower()
+                ),
+            ]
+            (stage / "figure_report.md").write_text("\n".join(report) + "\n", encoding="utf-8")
+            expected = set(expected_names)
+            staged_pngs = {path.name for path in stage.glob("*.png")}
+            if staged_pngs != expected:
+                raise ValueError(f"Staged figure set differs from plan: {staged_pngs ^ expected}")
+            for filename in expected_names:
+                (stage / filename).replace(self.output / filename)
+
+            for row in analysis_rows:
+                row["path"] = (self.output / row["filename"]).relative_to(self.root).as_posix()
+            self._write_csv(manifest_path, fields, analysis_rows)
+            for artifact in stage.iterdir():
+                if artifact.is_file():
+                    artifact.replace(self.output / artifact.name)
+
+            for stale in self.output.rglob("*"):
+                if stale.is_file() and stale.suffix.lower() in {".png", ".pdf"}:
+                    if stale.parent != self.output or stale.name not in expected:
+                        stale.unlink()
+            for directory in sorted(
+                (path for path in self.output.rglob("*") if path.is_dir()),
+                key=lambda path: len(path.parts),
+                reverse=True,
+            ):
+                try:
+                    directory.rmdir()
+                except OSError:
+                    pass
+
+        self.export_curves()
+        self._sync_thesis_images(expected_names)
+        return self.output
+
+    def _sync_thesis_images(self, filenames: list[str]) -> None:
+        """Copy the exact publication set into the thesis experiment image folder."""
+        destination = self.root / "writing" / "thesis" / "images" / "experiments"
+        destination.mkdir(parents=True, exist_ok=True)
+        expected = set(filenames)
+        for image in destination.glob("*.png"):
+            if image.name not in expected:
+                image.unlink()
+        for filename in filenames:
+            shutil.copy2(self.output / filename, destination / filename)
 
     def export_curves(self, manifest: Path | None = None, destination: Path | None = None) -> Path:
         """Reconstruct numerical curves from an existing publication manifest."""
@@ -560,7 +630,10 @@ class PublicationExporter:
                 )
 
             aggregated = []
-            if any(row["kind"] == "aggregate_ecdf" for row in rows):
+            if any(
+                row["kind"] in {"aggregate_ecdf", "noise_final", "dimension_final", "family_bars"}
+                for row in rows
+            ):
                 functions = [int(i) for i in reference["functions"].split(";")]
                 groups = json.loads(reference.get("aggregate_groups") or "null")
                 for (panel, solver), series in by_panel_and_solver.items():
@@ -598,6 +671,7 @@ class PublicationExporter:
                                     for problem in subset
                                 },
                                 "ecdf": _numbers(aggregate),
+                                "final_ecdf_attainment": float(aggregate[-1]),
                             }
                         )
             figures.append(
@@ -659,4 +733,4 @@ class PublicationExporter:
         data = PublicationData(self.root)
         discovery = data.discover()
         self.output.mkdir(parents=True, exist_ok=True)
-        self._write_inventory(data, discovery)
+        self._write_inventory(data, discovery, self.output)
