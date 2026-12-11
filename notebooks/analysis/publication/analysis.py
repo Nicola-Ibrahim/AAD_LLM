@@ -52,9 +52,12 @@ class PublicationPanel:
     curves: Mapping[str, Sequence[RunTrace]]
     noise_std: float = 0.0
     trial_sources: Mapping[str, tuple[str, Sequence[tuple[int, int]]]] = field(default_factory=dict)
+    panel_title: str | None = None
 
     @property
     def title(self) -> str:
+        if self.panel_title:
+            return self.panel_title
         name = BBOBFunction.get_name(self.problem_id)
         landscape = BBOBFunction.get_class(self.problem_id)
         detail = f"{landscape} · {self.label}" if self.label else landscape

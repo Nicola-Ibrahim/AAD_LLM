@@ -2,6 +2,7 @@
 
 import csv
 import gzip
+import hashlib
 import json
 import shutil
 import struct
@@ -19,6 +20,7 @@ from notebooks.analysis.publication.analysis import (
     OBSERVATION_RULE,
     TARGET_RULE,
     PublicationAnalysis,
+    PublicationPanel,
 )
 from notebooks.analysis.publication.data import Discovery, PublicationData
 from notebooks.analysis.publication.plan import (
@@ -45,6 +47,46 @@ def _numbers(array: np.ndarray) -> list[float | str]:
     ]
 
 
+def _target_metadata(targets: dict[int, list[float]], sources: list[dict]):
+    """Assign stable IDs to exact per-function arrays and their deduplicated sources."""
+    by_function: dict[int, dict[str, dict]] = defaultdict(dict)
+    for source in sources:
+        problem = int(source["problem_id"])
+        path = str(source["provenance_path"])
+        by_function[problem][path] = {
+            "model": source["model"],
+            "problem_id": problem,
+            "dimension": source["dimension"],
+            "noise_std": source["noise_std"],
+            "mode": source["mode"],
+            "strategy": source["strategy"],
+            "provenance_path": path,
+            "trial_schedule": source["trial_schedule"],
+        }
+    ids, conditions = {}, {}
+    for problem, values in sorted(targets.items()):
+        records = [values for _, values in sorted(by_function[problem].items())]
+        if not records:
+            raise ValueError(f"No source provenance for target array f{problem}")
+        identity = {
+            "function": problem,
+            "targets": [float(value) for value in values],
+            "sources": [
+                {"provenance_path": row["provenance_path"], "trial_schedule": row["trial_schedule"]}
+                for row in records
+            ],
+            "rule": TARGET_RULE,
+        }
+        ids[problem] = (
+            "target-"
+            + hashlib.sha256(
+                json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
+            ).hexdigest()[:16]
+        )
+        conditions[problem] = records
+    return ids, conditions
+
+
 # Evidence artifact schemas.
 _CONDITION = ("model", "problem_id", "dimension", "noise_std", "mode", "strategy")
 _FAILURE = (
@@ -61,6 +103,24 @@ _FAILURE = (
     "trace_availability",
     "eligible_condition",
     "provenance_path",
+)
+_CONDITION_METRICS = (
+    "trial_count",
+    "evaluation_budget",
+    "final_ecdf_attainment",
+    "target_set_id",
+    "final_median_clean_best_so_far_gap",
+    "final_q25_clean_best_so_far_gap",
+    "final_q75_clean_best_so_far_gap",
+    "successful_executions",
+    "terminally_unsuccessful_executions",
+    "terminally_unsuccessful_with_progress",
+    "terminally_unsuccessful_without_observations",
+    "trials_without_valid_observations",
+    "timeout_seconds",
+    "recorded_timeouts",
+    "execution_contract",
+    "has_unknown_timeout",
 )
 
 
@@ -123,12 +183,16 @@ class PublicationExporter:
             "selected_champions",
             "eligible_champions",
             "benchmark_trials",
-            "failed_trials",
+            "successful_executions",
+            "terminally_unsuccessful_executions",
+            "terminally_unsuccessful_with_progress",
+            "terminally_unsuccessful_without_observations",
+            "trials_without_valid_observations",
         )
         self._write_csv(output / "experimental_coverage.csv", _CONDITION + metrics, coverage)
         self._write_csv(
             output / "experimental_inventory.csv",
-            ("model", *metrics, "failed_trials_excluded"),
+            ("model", *metrics, "terminally_unsuccessful_trials_excluded"),
             inventory,
         )
         self._write_csv(output / "benchmark_failures.csv", _CONDITION + _FAILURE, failures)
@@ -161,6 +225,7 @@ class PublicationExporter:
     ):
         all_panels = [panel for group in panel_inputs.values() for panel in group]
         aggregates = analysis.aggregate_panels(panel_inputs, prepared)
+        PublicationExporter._validate_aggregates(panel_inputs, aggregates, prepared)
         if figure_spec.kind == "aggregate_ecdf":
             figure, _ = renderer.build_compact_ecdf(
                 panel_inputs, prepared, aggregates, budget=DEFAULT_BUDGET
@@ -202,6 +267,7 @@ class PublicationExporter:
                 for title, functions in figure_spec.family_groups
             }
             family_aggregates = analysis.aggregate_panels(groups, prepared)
+            PublicationExporter._validate_aggregates(groups, family_aggregates, prepared)
             return renderer.build_family_bars(family_aggregates), {
                 title: functions for title, functions in figure_spec.family_groups
             }
@@ -214,6 +280,8 @@ class PublicationExporter:
         sources: list[dict],
         targets: dict[int, list[float]],
         aggregate_groups: dict[str, tuple[int, ...]],
+        target_ids: dict[int, str],
+        target_sources: dict[int, list[dict]],
     ) -> dict:
         functions = sorted({problem for panel in figure.panels for problem in panel.problem_ids})
         panels = {
@@ -235,10 +303,13 @@ class PublicationExporter:
                 if all(panel.strict_timeout for panel in figure.panels)
                 else "descriptive; recorded execution constraints may differ"
             ),
-            "plan_version": "v4",
+            "plan_version": "v5",
             "compact_panels": "" if figure.kind == "family_bars" else json.dumps(panels),
             "aggregate_groups": json.dumps(aggregate_groups),
             "targets": json.dumps(targets),
+            "target_set_ids": json.dumps(target_ids, sort_keys=True),
+            "target_sources_by_function": json.dumps(target_sources, default=str, sort_keys=True),
+            "evaluation_budget": DEFAULT_BUDGET,
             "target_rule": TARGET_RULE + " Aggregate ECDFs weight functions equally.",
             "sources": json.dumps(sources, default=str, sort_keys=True),
         }
@@ -259,23 +330,29 @@ class PublicationExporter:
             if "deepseek" in condition.model.casefold():
                 continue
             if condition.mode == "explicit":
-                comparison = "prompt_scaffold"
                 label = condition.strategy.replace("_", " ").title()
-            elif condition.strategy == "baseline":
-                comparison = "environment_information"
-                label = condition.mode.title()
-            else:
-                continue
-            configurations[condition.model, comparison, label].append(
-                SeriesSpec(
-                    label,
-                    condition.model,
-                    condition.mode,
-                    condition.strategy,
-                    condition.dimension,
-                    condition.noise_std,
+                configurations[condition.model, "prompt_scaffold", label].append(
+                    SeriesSpec(
+                        label,
+                        condition.model,
+                        condition.mode,
+                        condition.strategy,
+                        condition.dimension,
+                        condition.noise_std,
+                    )
                 )
-            )
+            if condition.strategy == "baseline":
+                label = condition.mode.title()
+                configurations[condition.model, "environment_information", label].append(
+                    SeriesSpec(
+                        label,
+                        condition.model,
+                        condition.mode,
+                        condition.strategy,
+                        condition.dimension,
+                        condition.noise_std,
+                    )
+                )
 
         grouped_conditions: dict[tuple[str, str], dict[str, SeriesSpec]] = defaultdict(dict)
         for (model, comparison, label), entries in configurations.items():
@@ -344,6 +421,10 @@ class PublicationExporter:
                 [panel for group in inputs.values() for panel in group], distinct_series=True
             )
             aggregates = analysis.aggregate_panels(inputs, prepared)
+            comparison_sources = [source for title in inputs for source in all_sources[title]]
+            comparison_target_ids, comparison_target_sources = _target_metadata(
+                prepared.targets, comparison_sources
+            )
             for title, curves in aggregates.items():
                 model, _, selected, function_ids = panel_configs[title]
                 per_function = {}
@@ -365,7 +446,27 @@ class PublicationExporter:
                             "dimension": 10,
                             "noise_std": 0.2,
                             "function_ids": ";".join(map(str, function_ids)),
-                            "trial_count_per_function": 20,
+                            "trial_count_per_function": min(
+                                len(
+                                    next(
+                                        panel for panel in inputs[title] if panel.problem_id == f
+                                    ).curves[label]
+                                )
+                                for f in function_ids
+                            ),
+                            "trial_counts_by_function": json.dumps(
+                                {
+                                    f: len(
+                                        next(
+                                            panel
+                                            for panel in inputs[title]
+                                            if panel.problem_id == f
+                                        ).curves[label]
+                                    )
+                                    for f in function_ids
+                                },
+                                sort_keys=True,
+                            ),
                             "aggregate_final_ecdf_fraction": float(curves[label][-1]),
                             "aggregate_final_ecdf_percent": float(curves[label][-1] * 100),
                             "per_function_final_ecdf": json.dumps(
@@ -376,6 +477,10 @@ class PublicationExporter:
                             ),
                             "targets_by_function": json.dumps(
                                 {function: prepared.targets[function] for function in function_ids}
+                            ),
+                            "target_set_ids": json.dumps(comparison_target_ids, sort_keys=True),
+                            "target_sources_by_function": json.dumps(
+                                comparison_target_sources, default=str, sort_keys=True
                             ),
                             "source_provenance": json.dumps(
                                 [
@@ -397,13 +502,196 @@ class PublicationExporter:
             "noise_std",
             "function_ids",
             "trial_count_per_function",
+            "trial_counts_by_function",
             "aggregate_final_ecdf_fraction",
             "aggregate_final_ecdf_percent",
             "per_function_final_ecdf",
             "targets_by_function",
+            "target_set_ids",
+            "target_sources_by_function",
             "source_provenance",
         )
         self._write_csv(output / "prompt_environment_statistics.csv", fields, rows)
+
+    def _write_condition_statistics(
+        self,
+        data: PublicationData,
+        discovery: Discovery,
+        analysis: PublicationAnalysis,
+        output: Path,
+    ) -> dict[str, dict]:
+        """Export final existing metrics for every independently validated condition."""
+        rows = []
+        target_sets = {}
+        from shared.domain.bbob import BBOBFunction
+
+        for condition in discovery.eligible:
+            result = data.load(
+                condition.model,
+                condition.problem_id,
+                condition.dimension,
+                condition.noise_std,
+                condition.mode,
+                condition.strategy,
+            )
+            source = {
+                **result.metadata,
+                "model": condition.model,
+                "problem_id": condition.problem_id,
+                "dimension": condition.dimension,
+                "noise_std": condition.noise_std,
+                "mode": condition.mode,
+                "strategy": condition.strategy,
+            }
+            panel = PublicationPanel(
+                condition.problem_id,
+                "",
+                {condition.model: result.runs},
+                noise_std=condition.noise_std,
+                trial_sources={
+                    condition.model: (
+                        str(result.metadata["provenance_path"]),
+                        result.metadata["trial_schedule"],
+                    )
+                },
+            )
+            targets = analysis.resolve_targets((panel,), distinct_series=True)
+            target_ids, target_sources = _target_metadata(targets, [source])
+            target_id = target_ids[condition.problem_id]
+            target_sets[target_id] = {
+                "function_id": condition.problem_id,
+                "targets": targets[condition.problem_id],
+                "sources": target_sources[condition.problem_id],
+                "scope": "single validated experimental condition",
+                "target_rule": TARGET_RULE,
+            }
+            stats = analysis.compute_statistics(result.runs, targets[condition.problem_id])
+            if (
+                not np.all(np.isfinite(stats.ecdf))
+                or np.any((stats.ecdf < 0) | (stats.ecdf > 1))
+                or np.any(np.diff(stats.ecdf) < 0)
+            ):
+                raise ValueError(
+                    f"Invalid condition ECDF for {condition.model}/f{condition.problem_id}"
+                )
+            failures = result.metadata["benchmark_failures"]
+            row = {
+                "model": condition.model,
+                "problem_id": condition.problem_id,
+                "function_name": BBOBFunction.get_name(condition.problem_id),
+                "dimension": condition.dimension,
+                "noise_std": condition.noise_std,
+                "information_mode": condition.mode,
+                "prompt_scaffold": condition.strategy,
+                "trial_count": result.metadata["trial_count"],
+                "evaluation_budget": result.metadata["budget"],
+                "final_ecdf_attainment": float(stats.ecdf[-1]),
+                "target_set_id": target_id,
+                "final_median_clean_best_so_far_gap": _numbers(stats.median[-1:])[0],
+                "final_q25_clean_best_so_far_gap": _numbers(stats.lower[-1:])[0],
+                "final_q75_clean_best_so_far_gap": _numbers(stats.upper[-1:])[0],
+                "successful_executions": result.metadata["trial_count"] - len(failures),
+                "terminally_unsuccessful_executions": len(failures),
+                "terminally_unsuccessful_with_progress": result.metadata[
+                    "terminally_unsuccessful_with_progress"
+                ],
+                "terminally_unsuccessful_without_observations": result.metadata[
+                    "terminally_unsuccessful_without_observations"
+                ],
+                "trials_without_valid_observations": result.metadata[
+                    "trials_without_valid_observations"
+                ],
+                "timeout_seconds": result.metadata["timeout_seconds"],
+                "recorded_timeouts": json.dumps(result.metadata["recorded_timeouts"]),
+                "execution_contract": result.metadata["execution_contract"] or "unknown",
+                "has_unknown_timeout": result.metadata["has_unknown_timeout"],
+                "provenance_path": result.metadata["provenance_path"],
+            }
+            rows.append(row)
+        fields = (
+            "model",
+            "problem_id",
+            "function_name",
+            "dimension",
+            "noise_std",
+            "information_mode",
+            "prompt_scaffold",
+            *_CONDITION_METRICS,
+            "provenance_path",
+        )
+        self._write_csv(output / "experimental_condition_statistics.csv", fields, rows)
+        return target_sets
+
+    @staticmethod
+    def _validate_curves(prepared_by_name: dict[str, object]) -> None:
+        for name, prepared in prepared_by_name.items():
+            for (panel_key, solver), stats in prepared._curves.items():
+                values = np.asarray(stats.ecdf)
+                if not np.all(np.isfinite(values)) or np.any((values < 0) | (values > 1)):
+                    raise ValueError(f"ECDF values outside [0,1] in {name}: {solver}")
+                if np.any(np.diff(values) < 0):
+                    raise ValueError(f"ECDF is not monotone in {name}: {solver}")
+
+    @staticmethod
+    def _validate_aggregates(
+        panels: dict[str, list], aggregates: dict[str, dict[str, np.ndarray]], prepared
+    ) -> None:
+        for title, group in panels.items():
+            by_function = defaultdict(dict)
+            for panel in group:
+                for solver in panel.curves:
+                    by_function[panel.problem_id][solver] = prepared.statistics_for(
+                        panel, solver
+                    ).ecdf
+            function_ids = tuple(by_function)
+            for solver, curve in aggregates[title].items():
+                expected = np.mean(
+                    [by_function[function][solver] for function in function_ids], axis=0
+                )
+                if not np.allclose(curve, expected, rtol=0, atol=1e-14):
+                    raise ValueError(
+                        f"Aggregate ECDF does not equal the equal-function mean: {title}/{solver}"
+                    )
+
+    @staticmethod
+    def _validate_shared_sources(
+        core_names: tuple[str, ...],
+        panel_inputs: dict[str, tuple],
+        prepared_by_name: dict[str, object],
+    ) -> None:
+        curves: dict[tuple[str, int], np.ndarray] = {}
+        for name in core_names:
+            inputs = panel_inputs[name][1]
+            prepared = prepared_by_name[name]
+            for panels in inputs.values():
+                for panel in panels:
+                    for solver in panel.curves:
+                        source = panel.trial_sources.get(solver)
+                        if source is None:
+                            continue
+                        key = source[0], panel.problem_id
+                        values = prepared.statistics_for(panel, solver).ecdf
+                        previous = curves.get(key)
+                        if previous is not None and not np.array_equal(previous, values):
+                            raise ValueError(
+                                "The same validated condition has different ECDF values across "
+                                f"shared-target figures: {name}, f{panel.problem_id}"
+                            )
+                        curves[key] = values
+
+    @staticmethod
+    def _condition_source_map(discovery: Discovery) -> dict[tuple, object]:
+        return {
+            (
+                condition.model,
+                condition.problem_id,
+                condition.dimension,
+                condition.noise_std,
+                condition.mode,
+                condition.strategy,
+            ): condition
+            for condition in discovery.eligible
+        }
 
     def export_all(self) -> Path:
         """Export the eight figures and complete numerical evidence package."""
@@ -421,12 +709,83 @@ class PublicationExporter:
         expected_names = [figure.filename for figure in figures]
         if len(expected_names) != 8 or len(set(expected_names)) != 8:
             raise ValueError("The publication planner must return exactly eight unique filenames.")
+        figure_inputs = {
+            figure.filename: (figure, *self._panel_inputs(data, figure)) for figure in figures
+        }
+        core_names = tuple(
+            name
+            for name in (
+                "01_overall_effectiveness.png",
+                "02_noise_intensity.png",
+                "05_dimensionality.png",
+                "08_high_noise_comparison.png",
+            )
+            if name in figure_inputs
+        )
+        core_panels = [
+            panel
+            for name in core_names
+            for group in figure_inputs[name][1].values()
+            for panel in group
+        ]
+        shared_core_targets = analysis.resolve_targets(core_panels, distinct_series=True)
+        full_name = "06_full_suite.png"
+        full_panels = [panel for group in figure_inputs[full_name][1].values() for panel in group]
+        full_suite_targets = analysis.resolve_targets(full_panels, distinct_series=True)
+        prepared_by_name = {}
+        target_sources_by_name = {}
+        for figure in figures:
+            _, grouped, _, sources = figure_inputs[figure.filename]
+            panels = [panel for group in grouped.values() for panel in group]
+            if figure.filename in core_names:
+                targets = shared_core_targets
+                source_rows = [source for name in core_names for source in figure_inputs[name][3]]
+            elif figure.filename == "07_function_families.png":
+                targets = full_suite_targets
+                source_rows = figure_inputs[full_name][3]
+            else:
+                targets = None
+                source_rows = sources
+            prepared_by_name[figure.filename] = analysis.prepare(
+                panels,
+                supplied_targets=targets,
+                distinct_series=True,
+            )
+            target_sources_by_name[figure.filename] = source_rows
+        self._validate_curves(prepared_by_name)
+        self._validate_shared_sources(core_names, figure_inputs, prepared_by_name)
+        self._validate_shared_sources(
+            (full_name, "07_function_families.png"), figure_inputs, prepared_by_name
+        )
+        if (
+            prepared_by_name[full_name].targets
+            != prepared_by_name["07_function_families.png"].targets
+        ):
+            raise ValueError("Figures 6 and 7 did not reuse the same full-suite target arrays.")
 
         catalog = {
-            "plan_version": "v4",
+            "plan_version": "v5",
             "eligible": [
                 {
-                    **condition.metadata,
+                    **{
+                        key: value
+                        for key, value in condition.metadata.items()
+                        if key not in {"failed_trials", "terminal_failure_count"}
+                    },
+                    "successful_executions": condition.metadata["trial_count"]
+                    - condition.metadata["terminal_failure_count"],
+                    "terminally_unsuccessful_executions": condition.metadata[
+                        "terminal_failure_count"
+                    ],
+                    "terminally_unsuccessful_with_progress": condition.metadata[
+                        "terminally_unsuccessful_with_progress"
+                    ],
+                    "terminally_unsuccessful_without_observations": condition.metadata[
+                        "terminally_unsuccessful_without_observations"
+                    ],
+                    "trials_without_valid_observations": condition.metadata[
+                        "trials_without_valid_observations"
+                    ],
                     "model": condition.model,
                     "problem_id": condition.problem_id,
                     "dimension": condition.dimension,
@@ -448,9 +807,11 @@ class PublicationExporter:
             self._write_inventory(data, discovery, stage)
             analysis_rows = []
             for figure_spec in figures:
-                panel_inputs, panel_specs, sources = self._panel_inputs(data, figure_spec)
-                all_panels = [panel for group in panel_inputs.values() for panel in group]
-                prepared = analysis.prepare(all_panels, distinct_series=True)
+                _, panel_inputs, panel_specs, sources = figure_inputs[figure_spec.filename]
+                prepared = prepared_by_name[figure_spec.filename]
+                target_ids, target_sources = _target_metadata(
+                    prepared.targets, target_sources_by_name[figure_spec.filename]
+                )
                 plot, aggregate_groups = self._render_figure(
                     figure_spec, panel_inputs, prepared, analysis, renderer
                 )
@@ -460,6 +821,8 @@ class PublicationExporter:
                     sources,
                     prepared.targets,
                     aggregate_groups,
+                    target_ids,
+                    target_sources,
                 )
                 destination = stage / figure_spec.filename
                 try:
@@ -479,10 +842,42 @@ class PublicationExporter:
                 raise ValueError(f"Expected eight figure rows; generated {len(analysis_rows)}.")
             self._validate_successful_paths(analysis_rows)
             self._write_prompt_environment_statistics(data, discovery, analysis, stage)
+            condition_target_sets = self._write_condition_statistics(
+                data, discovery, analysis, stage
+            )
             manifest_path = stage / "figure_manifest.csv"
             fields = tuple(dict.fromkeys(field for row in analysis_rows for field in row))
             self._write_csv(manifest_path, fields, analysis_rows)
-            self.export_curves(manifest_path, stage / "figure_curves.json.gz")
+            figure_target_sets = {}
+            shared_names = {*core_names, full_name, "07_function_families.png"}
+            for row in analysis_rows:
+                arrays = json.loads(row["targets"])
+                ids = json.loads(row["target_set_ids"])
+                source_data = json.loads(row["target_sources_by_function"])
+                for function, target_id in ids.items():
+                    figure_target_sets[target_id] = {
+                        "function_id": int(function),
+                        "targets": arrays[function],
+                        "sources": source_data[function],
+                        "scope": "shared figure comparison"
+                        if row["filename"] in shared_names
+                        else "figure comparison",
+                        "target_rule": TARGET_RULE,
+                    }
+            self.export_curves(
+                manifest_path,
+                stage / "figure_curves.json.gz",
+                condition_target_sets=condition_target_sets,
+                figure_target_sets=figure_target_sets,
+            )
+            with (stage / "prompt_environment_statistics.csv").open(
+                encoding="utf-8", newline=""
+            ) as stream:
+                prompt_row_count = sum(1 for _ in csv.DictReader(stream))
+            with (stage / "experimental_condition_statistics.csv").open(
+                encoding="utf-8", newline=""
+            ) as stream:
+                condition_row_count = sum(1 for _ in csv.DictReader(stream))
 
             report = [
                 "# Publication figure report",
@@ -492,7 +887,14 @@ class PublicationExporter:
                 "Exactly eight PNG figures were generated from validated benchmark traces.",
                 f"Validated conditions: {len(discovery.eligible)}.",
                 f"Excluded provenance artifacts: {len(discovery.excluded)}.",
+                f"Validated terminally unsuccessful executions: {sum(int(item.metadata['terminal_failure_count']) for item in discovery.eligible)}.",
+                f"Terminal failures with recorded progress: {sum(int(item.metadata['terminally_unsuccessful_with_progress']) for item in discovery.eligible)}.",
+                f"Terminal failures without valid observations: {sum(int(item.metadata['terminally_unsuccessful_without_observations']) for item in discovery.eligible)}.",
+                f"Prompt/environment comparison rows: {prompt_row_count}.",
+                f"Per-condition statistical rows: {condition_row_count}.",
+                "Shared adaptive target arrays are reused by Figures 1, 2, 5 and 8; Figures 6 and 7 share a separate full-suite target set.",
                 "See figure_catalog.json for per-condition validation and exclusions.",
+                "Terminally unsuccessful trials remain in the denominator; recorded progress is retained. The per-condition table uses condition-local adaptive targets; figure-specific shared targets are identified in the manifest and compressed curve export.",
                 "Comparisons marked descriptive retain differences or missing execution-constraint metadata.",
                 "Classical reference timeouts are not assumed to match generated optimizer timeouts.",
                 "",
@@ -500,12 +902,15 @@ class PublicationExporter:
                 "",
                 CONVERGENCE_RULE,
                 "",
+                "",
+                "## Excluded conditions",
+                "",
                 *(
-                    f"- {item['provenance_path']}: {item['reason']}"
+                    f"- {item.get('model', 'unknown model')} f{item.get('problem_id', '?')} "
+                    f"D={item.get('dimension', '?')} σ={item.get('noise_std', '?')} "
+                    f"{item.get('mode', '')} {item.get('strategy', '')}: {item['reason']} "
+                    f"(provenance: {item['provenance_path']})"
                     for item in discovery.excluded
-                    if item.get("validation_details")
-                    or "misaligned" in str(item["reason"]).lower()
-                    or "missing trace" in str(item["reason"]).lower()
                 ),
             ]
             (stage / "figure_report.md").write_text("\n".join(report) + "\n", encoding="utf-8")
@@ -537,7 +942,6 @@ class PublicationExporter:
                 except OSError:
                     pass
 
-        self.export_curves()
         self._sync_thesis_images(expected_names)
         return self.output
 
@@ -552,7 +956,14 @@ class PublicationExporter:
         for filename in filenames:
             shutil.copy2(self.output / filename, destination / filename)
 
-    def export_curves(self, manifest: Path | None = None, destination: Path | None = None) -> Path:
+    def export_curves(
+        self,
+        manifest: Path | None = None,
+        destination: Path | None = None,
+        *,
+        condition_target_sets: dict[str, dict] | None = None,
+        figure_target_sets: dict[str, dict] | None = None,
+    ) -> Path:
         """Reconstruct numerical curves from an existing publication manifest."""
         root = self.root
         data = PublicationData(root)
@@ -586,6 +997,8 @@ class PublicationExporter:
 
         loaded = {}
         figures = []
+        target_sets = dict(condition_target_sets or {})
+        target_sets.update(figure_target_sets or {})
         for (group, slug), rows in families.items():
             reference = rows[0]
             source_json, budget = reference["sources"], int(reference["budget"])
@@ -597,6 +1010,8 @@ class PublicationExporter:
                     f"Missing or inconsistent saved source/target metadata: {group}/{slug}"
                 )
             targets = json.loads(target_json.pop())
+            target_set_ids = json.loads(reference.get("target_set_ids") or "{}")
+            target_sources = json.loads(reference.get("target_sources_by_function") or "{}")
             active_analysis = PublicationAnalysis(budget)
             grid = active_analysis.grid
             curves = []
@@ -618,7 +1033,20 @@ class PublicationExporter:
                 curves.append(
                     {
                         **source,
+                        "target_set_id": target_set_ids.get(str(problem)),
                         "terminal_failures": failures,
+                        "execution_summary": {
+                            key: source[key]
+                            for key in (
+                                "trial_count",
+                                "successful_executions",
+                                "terminally_unsuccessful_executions",
+                                "terminally_unsuccessful_with_progress",
+                                "terminally_unsuccessful_without_observations",
+                                "trials_without_valid_observations",
+                            )
+                            if key in source
+                        },
                         "median_clean_best_so_far_gap": _numbers(stats.median),
                         "q25_clean_best_so_far_gap": _numbers(stats.lower),
                         "q75_clean_best_so_far_gap": _numbers(stats.upper),
@@ -688,6 +1116,8 @@ class PublicationExporter:
                     },
                     "evaluation_grid": grid.tolist(),
                     "target_arrays_by_function": targets,
+                    "target_set_ids_by_function": target_set_ids,
+                    "target_sources_by_function": target_sources,
                     "target_rule": next(row["target_rule"] for row in rows if row["targets"]),
                     "curves": curves,
                     "aggregated_ecdf": aggregated,
@@ -696,6 +1126,11 @@ class PublicationExporter:
 
         payload = {
             "manifest": str(manifest.relative_to(root)),
+            "experimental_condition_statistics": {
+                "path": "experimental_condition_statistics.csv",
+                "target_scope": "condition-local adaptive target arrays",
+            },
+            "target_sets": target_sets,
             "methodology": {
                 "observation_and_failures": OBSERVATION_RULE,
                 "convergence": CONVERGENCE_RULE,

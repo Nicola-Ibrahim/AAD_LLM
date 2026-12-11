@@ -26,7 +26,7 @@ class PublicationStyle:
     """Shared typography, geometry and line treatments for publication plots."""
 
     panel_width: int = 440
-    panel_height: int = 300
+    panel_height: int = 340
     text_color: str = "#17212c"
     axis_color: str = "#526071"
     grid_color: str = "#e5e8ed"
@@ -38,8 +38,8 @@ class PublicationStyle:
     right_margin: int = 23
     top_margin: int = 43
     untitled_top_margin: int = 13
-    bottom_margin: int = 145
-    legend_offset: int = 82
+    bottom_margin: int = 150
+    legend_offset: int = 88
     x_label_offset: int = 38
     y_label_offset: int = 73
 
@@ -58,30 +58,46 @@ class PublicationStyle:
 _STYLE = PublicationStyle()
 # Canonical display name, color, and dash. Keep these fixed across comparisons.
 _SERIES_STYLE = {
-    "cma-es": ("CMA-ES", "#444444", "dash"),
-    "de": ("DE", "#777777", "dot"),
-    "pso": ("PSO", "#222222", "dashdot"),
-    "qwen2.5-coder-14b": ("Qwen 14B", "#AA4499", "longdashdot"),
-    "qwen2.5-coder-32b": ("Qwen 32B", "#117733", "longdash"),
-    "qwen3-coder-next": ("Qwen3", "#0072B2", "solid"),
-    "gpt-6 luna": ("Luna", "#B85C00", "longdashdot"),
-    "gpt-6-luna": ("Luna", "#B85C00", "longdashdot"),
-    "claude-sonnet-5-5": ("Claude Sonnet 5.5", "#CC6677", "dashdot"),
-    "baseline": ("Baseline", "#0072B2", "solid"),
-    "thinking": ("Thinking", "#AA4499", "dash"),
-    "vectorization": ("Vectorization", "#117733", "longdash"),
-    "guided": ("Guided", "#B85C00", "longdashdot"),
-    "explicit": ("Explicit", "#0072B2", "solid"),
-    "implicit": ("Implicit", "#B85C00", "longdash"),
+    "cma-es": ("CMA-ES", "#444444", "dash", "circle"),
+    "de": ("DE", "#777777", "dot", "square"),
+    "pso": ("PSO", "#222222", "dashdot", "diamond"),
+    "qwen2.5-coder-14b": ("Qwen 14B", "#AA4499", "longdashdot", "circle"),
+    "qwen2.5-coder-32b": ("Qwen 32B", "#117733", "longdash", "square"),
+    "qwen3-coder-next": ("Qwen3", "#0072B2", "solid", "diamond"),
+    "gpt-6 luna": ("Luna", "#B85C00", "longdashdot", "triangle-up"),
+    "gpt-6-luna": ("Luna", "#B85C00", "longdashdot", "triangle-up"),
+    "claude-sonnet-5-5": ("Claude Sonnet 5.5", "#CC6677", "dashdot", "hexagon"),
+    "baseline": ("Baseline", "#0072B2", "solid", "circle"),
+    "thinking": ("Thinking", "#AA4499", "dash", "square"),
+    "vectorization": ("Vectorization", "#117733", "longdash", "diamond"),
+    "guided": ("Guided", "#B85C00", "longdashdot", "triangle-up"),
+    "explicit": ("Explicit", "#0072B2", "solid", "circle"),
+    "implicit": ("Implicit", "#B85C00", "longdash", "square"),
 }
 _BASELINES = {"cma-es", "de", "pso"}
-_SHORT_FAMILIES = {
-    "Separable functions": "Separable",
-    "Low or moderately conditioned functions": "Low / moderate conditioning",
-    "Highly ill-conditioned functions": "High ill-conditioning",
-    "Multimodal functions with adequate global structure": "Multimodal · adequate structure",
-    "Multimodal functions with weak global structure": "Multimodal · weak structure",
+_LEGEND_RANK = {
+    "qwen2.5-coder-14b": 10,
+    "qwen2.5-coder-32b": 20,
+    "qwen3-coder-next": 30,
+    "gpt-6 luna": 40,
+    "gpt-6-luna": 40,
+    "claude-sonnet-5-5": 50,
+    "cma-es": 60,
+    "de": 70,
+    "pso": 80,
 }
+_SHORT_FAMILIES = {
+    "Low or moderately conditioned": "Low or moderately<br>conditioned",
+    "Highly ill-conditioned": "Highly<br>ill-conditioned",
+    "Multimodal with adequate global structure": "Multimodal with adequate<br>global structure",
+    "Multimodal with weak global structure": "Multimodal with weak<br>global structure",
+}
+
+
+def _panel_labels(titles: Sequence[str]) -> list[str]:
+    return [
+        f"({chr(ord('a') + index)}) {title}" if title else "" for index, title in enumerate(titles)
+    ]
 
 
 def _series_key(solver: str) -> str:
@@ -99,14 +115,35 @@ def _display_name(solver: str) -> str:
 
 def _style(solver: str) -> dict[str, str | float]:
     key = _series_key(solver).removesuffix("-instruct-q4_k_m.gguf")
+    key = {"claude sonnet 5.5": "claude-sonnet-5-5"}.get(key, key)
     if key in _SERIES_STYLE:
-        _, color, dash = _SERIES_STYLE[key]
+        _, color, dash, _ = _SERIES_STYLE[key]
         return dict(color=color, dash=dash, width=1.8 if key in _BASELINES else 2.4)
-    label_key = next((key for key, (label, _, _) in _SERIES_STYLE.items() if label == solver), None)
+    label_key = next(
+        (key for key, (label, _, _, _) in _SERIES_STYLE.items() if label == solver), None
+    )
     if label_key is not None:
-        _, color, dash = _SERIES_STYLE[label_key]
+        _, color, dash, _ = _SERIES_STYLE[label_key]
         return dict(color=color, dash=dash, width=2.4)
     return get_solver_line_style(solver)
+
+
+def _legend_rank(solver: str) -> int:
+    solver = solver.partition(" · ")[0]
+    key = _series_key(solver).removesuffix("-instruct-q4_k_m.gguf")
+    key = {"claude sonnet 5.5": "claude-sonnet-5-5"}.get(key, key)
+    return _LEGEND_RANK.get(key, 55)
+
+
+def _marker(solver: str) -> str:
+    key = _series_key(solver).removesuffix("-instruct-q4_k_m.gguf")
+    key = {"claude sonnet 5.5": "claude-sonnet-5-5"}.get(key, key)
+    if key in _SERIES_STYLE:
+        return _SERIES_STYLE[key][3]
+    label_key = next(
+        (key for key, (label, _, _, _) in _SERIES_STYLE.items() if label == solver), None
+    )
+    return _SERIES_STYLE[label_key][3] if label_key else "circle"
 
 
 def _noise_legend_text(
@@ -159,15 +196,18 @@ def _figure(
         rows=rows,
         cols=columns,
         specs=specs,
+        subplot_titles=_panel_labels(titles),
         vertical_spacing=style.row_title_space / rows if rows > 1 else 0,
         horizontal_spacing=style.horizontal_spacing,
     )
-    if len(titles) == 5 and columns == 2:
-        left, right = figure.layout.xaxis5.domain
+    if len(titles) % columns and columns == 2:
+        last_axis = f"xaxis{len(titles)}"
+        axis = getattr(figure.layout, last_axis)
+        left, right = axis.domain
         shift = 0.5 - (left + right) / 2
-        figure.layout.xaxis5.domain = (left + shift, right + shift)
+        setattr(figure.layout, last_axis, dict(domain=(left + shift, right + shift)))
 
-    top = style.untitled_top_margin
+    top = style.top_margin if any(titles) else style.untitled_top_margin
     extra_legend_height = 23 * (legend_rows - 1)
     bottom = style.bottom_margin + extra_legend_height
     height = style.panel_height * rows + 105 + extra_legend_height
@@ -223,7 +263,7 @@ def _figure(
         showarrow=False,
     )
     figure.add_annotation(
-        text="Best clean gap" if convergence else "Fraction of targets attained",
+        text="Best-so-far clean optimality gap" if convergence else "Fraction of targets attained",
         xref="paper",
         yref="paper",
         x=0,
@@ -251,6 +291,7 @@ def _series(
         y=values,
         name=_display_name(solver),
         legendgroup=solver,
+        legendrank=_legend_rank(solver),
         showlegend=showlegend,
         mode="lines",
         line=line,
@@ -268,6 +309,20 @@ def _add_convergence(
     high: np.ndarray,
     line: dict[str, str | float],
     showlegend: bool,
+    style: PublicationStyle = _STYLE,
+) -> None:
+    _add_convergence_band(figure, position, solver, grid, low, high, line, style)
+    figure.add_trace(_series(solver, grid, _gap_for_display(median), line, showlegend), **position)
+
+
+def _add_convergence_band(
+    figure: go.Figure,
+    position: dict[str, int],
+    solver: str,
+    grid: np.ndarray,
+    low: np.ndarray,
+    high: np.ndarray,
+    line: dict[str, str | float],
     style: PublicationStyle = _STYLE,
 ) -> None:
     # Draw a band only where both bounds are finite. The primary median remains independent.
@@ -289,7 +344,6 @@ def _add_convergence(
             ),
             **position,
         )
-    figure.add_trace(_series(solver, grid, _gap_for_display(median), line, showlegend), **position)
 
 
 class FigureRenderer:
@@ -319,29 +373,46 @@ class FigureRenderer:
         grid = prepared.grid
         seen = set()
         first_axis = {}
+        positions = []
         for index, panel in enumerate(panels):
             row, col = divmod(index, columns)
             position = dict(row=row + 1, col=col + 1)
             axis = first_axis.setdefault(panel.problem_id, "y" if index == 0 else f"y{index + 1}")
-            if axis != ("y" if index == 0 else f"y{index + 1}"):
+            current_axis = "y" if index == 0 else f"y{index + 1}"
+            if axis != current_axis:
                 convergence.update_yaxes(matches=axis, **position)
+            positions.append(position)
             for solver, runs in panel.curves.items():
-                line = _style(solver)
                 stats = prepared.statistics_for(panel, solver)
                 showlegend = solver not in seen
-                _add_convergence(
+                _add_convergence_band(
                     convergence,
                     position,
                     solver,
                     grid,
-                    stats.median,
                     stats.lower,
                     stats.upper,
-                    line,
-                    showlegend,
+                    _style(solver),
                     self.style,
                 )
-                ecdf.add_trace(_series(solver, grid, stats.ecdf, line, showlegend), **position)
+                ecdf.add_trace(
+                    _series(solver, grid, stats.ecdf, _style(solver), showlegend), **position
+                )
+                seen.add(solver)
+        seen.clear()
+        for panel, position in zip(panels, positions, strict=True):
+            for solver in panel.curves:
+                stats = prepared.statistics_for(panel, solver)
+                convergence.add_trace(
+                    _series(
+                        solver,
+                        grid,
+                        _gap_for_display(stats.median),
+                        _style(solver),
+                        solver not in seen,
+                    ),
+                    **position,
+                )
                 seen.add(solver)
         return convergence, ecdf, target_arrays
 
@@ -514,7 +585,7 @@ class FigureRenderer:
             rows=rows,
             cols=columns,
             specs=specs,
-            subplot_titles=titles,
+            subplot_titles=_panel_labels(titles),
             horizontal_spacing=self.style.horizontal_spacing,
             vertical_spacing=self.style.row_title_space / rows if rows > 1 else 0,
         )
@@ -532,20 +603,20 @@ class FigureRenderer:
                 if value not in category_order:
                     raise ValueError(f"Unexpected sweep category {value!r} in {label}")
                 by_solver[solver].append((value, float(curve[-1])))
-            for solver, points in by_solver.items():
+            for solver, points in sorted(by_solver.items(), key=lambda item: _legend_rank(item[0])):
                 observed = dict(points)
                 name = _display_name(solver)
                 figure.add_trace(
                     go.Scatter(
                         x=category_labels,
                         y=[observed.get(category) for category in category_labels],
-                        mode="lines+markers",
+                        mode="markers",
                         name=name,
                         legendgroup=solver,
+                        legendrank=_legend_rank(solver),
                         showlegend=solver not in seen,
                         line=_style(solver),
-                        marker=dict(size=7),
-                        connectgaps=False,
+                        marker=dict(size=9, symbol=_marker(solver)),
                     ),
                     row=row + 1,
                     col=col + 1,
@@ -582,7 +653,7 @@ class FigureRenderer:
             range=[0, 1],
             dtick=0.25,
             tickformat=".0%",
-            title_text="Fraction of targets attained",
+            title_text="Final target attainment",
             **self.style.axis,
         )
         return figure
@@ -595,16 +666,21 @@ class FigureRenderer:
         if not families:
             raise ValueError("A function-family comparison requires at least one family")
         solvers = tuple(dict.fromkeys(solver for curves in families.values() for solver in curves))
+        solvers = tuple(sorted(solvers, key=_legend_rank))
         figure = go.Figure()
         for solver in solvers:
             available = [family for family, curves in families.items() if solver in curves]
             figure.add_trace(
                 go.Bar(
-                    y=available,
+                    y=[_SHORT_FAMILIES.get(family, family) for family in available],
                     x=[float(families[family][solver][-1]) for family in available],
                     name=_display_name(solver),
                     legendgroup=solver,
+                    legendrank=_legend_rank(solver),
                     marker_color=_style(solver)["color"],
+                    marker_pattern_shape={"cmaes": "/", "de": "\\", "pso": "x"}.get(
+                        _series_key(solver), ""
+                    ),
                     orientation="h",
                 )
             )
@@ -632,12 +708,14 @@ class FigureRenderer:
             range=[0, 1],
             dtick=0.25,
             tickformat=".0%",
-            title_text="Fraction of targets attained",
+            title_text="Final target attainment",
             **self.style.axis,
         )
         figure.update_yaxes(
             categoryorder="array",
-            categoryarray=list(reversed(tuple(families))),
+            categoryarray=[
+                _SHORT_FAMILIES.get(family, family) for family in reversed(tuple(families))
+            ],
             **self.style.axis,
         )
         return figure

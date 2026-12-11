@@ -243,7 +243,10 @@ class PublicationData:
                     "recorded_trace_points": len(runs[offset].evaluations),
                 }
             )
-        if len(failures) != source["terminal_failure_count"]:
+        expected_failures = source.get(
+            "terminally_unsuccessful_executions", source.get("terminal_failure_count")
+        )
+        if len(failures) != expected_failures:
             raise ValueError(f"Terminal failure count changed since export: {path}")
         return VerifiedSeries(runs, {"manifest_source": dict(source), "failures": failures})
 
@@ -279,22 +282,34 @@ class PublicationData:
             bucket = counts.setdefault(model, Counter())
             condition = tuple(key)
             metadata = eligible.get(condition, {})
+            trial_count = int(metadata.get("trial_count", 0))
+            terminal = int(metadata.get("terminal_failure_count", 0))
             values = dict(
                 synthesis_runs=runs,
                 recorded_candidates=candidates,
                 selected_champions=int(self.has_selected_champion(condition)),
                 eligible_champions=int(bool(metadata)),
-                benchmark_trials=metadata.get("trial_count", 0),
-                failed_trials=metadata.get("terminal_failure_count", 0),
+                benchmark_trials=trial_count,
+                successful_executions=max(0, trial_count - terminal),
+                terminally_unsuccessful_executions=terminal,
+                terminally_unsuccessful_with_progress=int(
+                    metadata.get("terminally_unsuccessful_with_progress", 0)
+                ),
+                terminally_unsuccessful_without_observations=int(
+                    metadata.get("terminally_unsuccessful_without_observations", 0)
+                ),
+                trials_without_valid_observations=int(
+                    metadata.get("trials_without_valid_observations", 0)
+                ),
             )
             bucket.update(values)
             coverage_rows.append(dict(zip(condition_fields, key)) | values)
         failures = self.get_failures(discovery)
         for row in failures:
             if not row["eligible_condition"] and row["model"] in counts:
-                counts[row["model"]]["failed_trials_excluded"] += 1
+                counts[row["model"]]["terminally_unsuccessful_trials_excluded"] += 1
         inventory_rows = [
-            {"model": model, "failed_trials_excluded": 0, **counts[model]}
+            {"model": model, "terminally_unsuccessful_trials_excluded": 0, **counts[model]}
             for model in sorted(counts)
         ]
         return coverage_rows, inventory_rows, failures
@@ -329,7 +344,25 @@ class PublicationData:
                 )
                 evidence.append(
                     {
-                        **result.metadata,
+                        **{
+                            key: value
+                            for key, value in result.metadata.items()
+                            if key not in {"failed_trials", "terminal_failure_count"}
+                        },
+                        "successful_executions": result.metadata["trial_count"]
+                        - result.metadata["terminal_failure_count"],
+                        "terminally_unsuccessful_executions": result.metadata[
+                            "terminal_failure_count"
+                        ],
+                        "terminally_unsuccessful_with_progress": result.metadata[
+                            "terminally_unsuccessful_with_progress"
+                        ],
+                        "terminally_unsuccessful_without_observations": result.metadata[
+                            "terminally_unsuccessful_without_observations"
+                        ],
+                        "trials_without_valid_observations": result.metadata[
+                            "trials_without_valid_observations"
+                        ],
                         "label": item.label,
                         "model": item.model or item.strategy,
                         "problem_id": problem,
@@ -350,6 +383,7 @@ class PublicationData:
                         curves,
                         noise_std=noise,
                         trial_sources=trial_sources[dimension, noise],
+                        panel_title=spec.title if spec.title else None,
                     )
                 )
 
@@ -767,7 +801,14 @@ class PublicationData:
             "code_path": champion["code_path"] if champion else None,
             "trial_count": len(runs),
             "failed_trials": sum(not len(run.evaluations) for run in runs),
+            "trials_without_valid_observations": sum(not run.eval_count for run in runs),
             "terminal_failure_count": len(failures),
+            "terminally_unsuccessful_with_progress": sum(
+                bool(failure["trace_available"]) for failure in failures
+            ),
+            "terminally_unsuccessful_without_observations": sum(
+                not bool(failure["trace_available"]) for failure in failures
+            ),
             "benchmark_failures": failures,
             "budget": record["budget"],
             "trial_schedule": SCHEDULE,

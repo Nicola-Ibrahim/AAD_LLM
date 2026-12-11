@@ -6,6 +6,8 @@ from typing import Literal
 
 from notebooks.analysis.publication.data import Discovery
 
+from shared.domain.bbob import BBOBFunction
+
 FigureKind = Literal[
     "aggregate_ecdf",
     "noise_final",
@@ -27,10 +29,10 @@ NOISE_LEVELS = (1.0, 2.0, 10.0)
 DIMENSIONS = (2, 10, 50)
 FAMILIES = (
     ("Separable", tuple(range(1, 6))),
-    ("Low / moderate conditioning", tuple(range(6, 10))),
-    ("High ill-conditioning", tuple(range(10, 15))),
-    ("Multimodal · adequate structure", tuple(range(15, 20))),
-    ("Multimodal · weak structure", tuple(range(20, 25))),
+    ("Low or moderately conditioned", tuple(range(6, 10))),
+    ("Highly ill-conditioned", tuple(range(10, 15))),
+    ("Multimodal with adequate global structure", tuple(range(15, 20))),
+    ("Multimodal with weak global structure", tuple(range(20, 25))),
 )
 REFERENCES = ("cmaes", "de", "pso")
 
@@ -210,12 +212,18 @@ def _investigated_models(discovery: Discovery) -> tuple[str, ...]:
 
 def _overall_figure(index: dict, kind: FigureKind = "aggregate_ecdf") -> PublicationFigure:
     panels = []
-    for noise, label in ((0.0, "Deterministic"), (0.2, "Noisy · σ=0.2")):
-        functions = _matching_functions(index, CORE_MODELS, 10, noise)
-        series = _series_for(index, CORE_MODELS, 10, noise, functions)
+    claude = tuple(sorted({key[0] for key in index if "claude-sonnet-5-5" in key[0]}))
+    for noise, label in ((0.0, "Deterministic · σ=0"), (0.2, "Stochastic · σ=0.2")):
+        models = CORE_MODELS
+        if claude and len(_matching_functions(index, (*CORE_MODELS, *claude), 10, noise)) == len(
+            CORE_PROBLEMS
+        ):
+            models = (*CORE_MODELS, *claude)
+        functions = _matching_functions(index, models, 10, noise)
+        series = _series_for(index, models, 10, noise, functions)
         panels.append(
             _panel(
-                f"{label} · D=10 · f={','.join(map(str, functions))}",
+                label,
                 functions,
                 series,
                 strict_timeout=False,
@@ -270,7 +278,7 @@ def _sweep_panels(
         unique = {}
         for item in series:
             unique[(item.label, item.model, item.dimension, item.noise_std)] = item
-        label = f"{dimension}D" if varying == "noise" else "σ=0.2"
+        label = f"D={dimension}" if varying == "noise" else "σ=0.2"
         panels.append(
             _panel(
                 f"{label} · f={','.join(map(str, functions))}",
@@ -316,8 +324,14 @@ def _convergence_figure(index: dict, models: tuple[str, ...]) -> PublicationFigu
         refs = _reference_functions(index, 10, 0.2, candidates=(problem,))
         series = _series_for(index, available, 10, 0.2, (problem,)) if refs else ()
         if series:
+            function_name = BBOBFunction.get_name(problem).split(" (f", 1)[0]
             panels.append(
-                _panel(f"f{problem} · D=10 · σ=0.2", (problem,), series, strict_timeout=False)
+                _panel(
+                    f"f{problem} — {function_name}",
+                    (problem,),
+                    series,
+                    strict_timeout=False,
+                )
             )
     return PublicationFigure(
         "03_landscape_convergence.png",
@@ -343,7 +357,7 @@ def _high_noise_profiles(index: dict, models: tuple[str, ...]) -> PublicationFig
         series = _series_for(index, available, dimension, noise, functions)
         panels.append(
             _panel(
-                f"Rosenbrock · D=10 · σ={noise:g}",
+                f"Rosenbrock (f8) · σ={noise:g}",
                 functions,
                 series,
                 strict_timeout=True,
@@ -354,7 +368,7 @@ def _high_noise_profiles(index: dict, models: tuple[str, ...]) -> PublicationFig
         "high_noise_profiles",
         "Rosenbrock convergence for Luna, eligible Claude champions, and classical references.",
         tuple(panels),
-        columns=3,
+        columns=2,
     )
 
 
@@ -388,7 +402,7 @@ class PublicationPlanner:
                     levels=DIMENSIONS,
                     varying="dimension",
                 ),
-                columns=3,
+                columns=2,
             ),
         ]
 
@@ -399,7 +413,7 @@ class PublicationPlanner:
             self.index, (QWEN3,), 10, 0.2, full_functions, candidates=EXTENDED_PROBLEMS
         )
         full_panel = _panel(
-            f"Qwen3-Coder-Next · D=10 · σ=0.2 · n={len(full_functions)} functions",
+            f"Qwen3-Coder-Next · Complete {len(full_functions)}-function BBOB suite · D=10 · σ=0.2",
             full_functions,
             full_series,
         )
@@ -430,18 +444,39 @@ def _high_noise_comparison(index: dict, models: tuple[str, ...]) -> PublicationF
     claude = tuple(model for model in models if "claude-sonnet-5-5" in model.casefold())
     requested = tuple(model for model in (LUNA, *claude) if model in models)
     panels = []
-    for dimension in (10, 50):
-        for noise in NOISE_LEVELS:
+    for noise in NOISE_LEVELS:
+        for dimension in (10, 50):
             available = tuple(
                 model
                 for model in requested
-                if index.get((model, dimension, noise, "explicit", "baseline"))
+                if set(CORE_PROBLEMS).issubset(
+                    index.get((model, dimension, noise, "explicit", "baseline"), set())
+                )
             )
-            functions = _matching_functions(index, available, dimension, noise)
+            # Keep Luna's established five-function scope. Add Claude only when its
+            # complete matched coverage is available; partial coverage is never filled.
+            functions = tuple(
+                problem
+                for problem in CORE_PROBLEMS
+                if all(
+                    problem in index.get((reference, dimension, noise, "explicit", reference), ())
+                    for reference in REFERENCES
+                )
+            )
+            if LUNA not in available or len(functions) != len(CORE_PROBLEMS):
+                functions = _matching_functions(index, available, dimension, noise)
+            else:
+                available = tuple(
+                    model
+                    for model in available
+                    if set(functions).issubset(
+                        index.get((model, dimension, noise, "explicit", "baseline"), set())
+                    )
+                )
             series = _series_for(index, available, dimension, noise, functions)
             panels.append(
                 _panel(
-                    f"D={dimension} · σ={noise:g} · f={','.join(map(str, functions))}",
+                    f"D={dimension} · σ={noise:g}",
                     functions,
                     series,
                     strict_timeout=True,
@@ -452,5 +487,5 @@ def _high_noise_comparison(index: dict, models: tuple[str, ...]) -> PublicationF
         "aggregate_ecdf",
         "Luna, validated Claude conditions, and references on matched functions.",
         tuple(panels),
-        columns=3,
+        columns=2,
     )
