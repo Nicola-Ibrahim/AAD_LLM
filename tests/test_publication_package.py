@@ -1,5 +1,6 @@
 """Focused contracts for the consolidated publication components."""
 
+import json
 import sys
 from pathlib import Path
 
@@ -15,7 +16,13 @@ from notebooks.analysis.publication.analysis import (
 )
 from notebooks.analysis.publication.data import Discovery, PublicationData
 from notebooks.analysis.publication.exporter import PublicationExporter
-from notebooks.analysis.publication.plan import PublicationPlanner
+from notebooks.analysis.publication.plan import (
+    FigurePanelSpec,
+    PublicationFigure,
+    PublicationPlanner,
+    SeriesSpec,
+    _sweep_panels,
+)
 from notebooks.analysis.publication.render import (
     FigureRenderer,
     PublicationStyle,
@@ -171,6 +178,90 @@ def test_condition_sweep_draws_gapped_observations_without_connecting_missing_le
     assert list(trace.y) == [0.4, None, 0.8]
 
 
+def test_condition_sweep_keeps_boundary_markers_visible_and_models_on_top() -> None:
+    figure = FigureRenderer().build_condition_sweep(
+        {
+            "Shared functions": {
+                "Claude Sonnet 5.5 · σ=0": np.array([0.0, 1.0]),
+                "Claude Sonnet 5.5 · σ=0.2": np.array([1.0, 0.0]),
+                "CMA-ES · σ=0": np.array([0.0, 1.0]),
+                "CMA-ES · σ=0.2": np.array([1.0, 0.0]),
+            }
+        },
+        x_prefix="σ",
+        x_title="Noise coefficient σ",
+        categories=(0, 0.2),
+        columns=1,
+    )
+
+    assert [trace.name for trace in figure.data] == ["CMA-ES", "Claude Sonnet 5.5"]
+    for trace in figure.data:
+        assert trace.cliponaxis is False
+        assert trace.marker.size == 10
+        assert list(trace.x) == ["0", "0.2"]
+        assert list(trace.y) == [1.0, 0.0]
+    assert figure.data[0].marker.line.color == "white"
+    assert figure.data[0].marker.line.width == 1.25
+    assert figure.data[1].marker.line.color == "#7851A9"
+    assert figure.data[1].marker.line.width == 1.4
+
+
+def test_dimension_sweep_reuses_broader_model_coverage_in_narrower_panel_scopes() -> None:
+    qwen14 = "qwen2.5-coder-14b-instruct-q4_k_m.gguf"
+    qwen32 = "qwen2.5-coder-32b-instruct-q4_k_m.gguf"
+    claude = "anthropic.claude-sonnet-5-5"
+    models = (qwen14, qwen32, claude)
+    index = {}
+    for dimension in (2, 10, 50):
+        for model in models:
+            if model == claude and dimension == 2:
+                continue
+            functions = (1, 8, 11) if model == claude else (1, 8, 11, 15, 21)
+            index[model, dimension, 0.2, "explicit", "baseline"] = set(functions)
+        for reference in ("cmaes", "de", "pso"):
+            index[reference, dimension, 0.2, "explicit", reference] = {1, 8, 11, 15, 21}
+
+    panels = _sweep_panels(
+        index,
+        models,
+        dimension=10,
+        levels=(2, 10, 50),
+        varying="dimension",
+    )
+
+    narrow = next(panel for panel in panels if panel.problem_ids == (1, 8, 11))
+    wide = next(panel for panel in panels if panel.problem_ids == (1, 8, 11, 15, 21))
+    assert narrow.title == "Three-function comparison (f₁, f₈, f₁₁)"
+    assert wide.title == "Five-function comparison (f₁, f₈, f₁₁, f₁₅, f₂₁)"
+    for model in (qwen14, qwen32):
+        dimensions = {item.dimension for item in narrow.series if item.model == model}
+        assert dimensions == {2, 10, 50}
+        assert any(item.model == model for item in wide.series)
+    assert {item.dimension for item in narrow.series if item.model == claude} == {10, 50}
+    assert not any(item.model == claude for item in wide.series)
+
+    complete_claude_index = dict(index)
+    for dimension in (10, 50):
+        complete_claude_index[claude, dimension, 0.2, "explicit", "baseline"] = {
+            1,
+            8,
+            11,
+            15,
+            21,
+        }
+    consolidated = _sweep_panels(
+        complete_claude_index,
+        models,
+        dimension=10,
+        levels=(2, 10, 50),
+        varying="dimension",
+    )
+
+    assert len(consolidated) == 1
+    assert consolidated[0].problem_ids == (1, 8, 11, 15, 21)
+    assert {item.dimension for item in consolidated[0].series if item.model == claude} == {10, 50}
+
+
 def test_model_and_reference_styles_are_stable_and_distinct() -> None:
     model_names = (
         "qwen2.5-coder-14b-instruct-q4_k_m.gguf",
@@ -305,6 +396,22 @@ def test_exporter_validates_unique_png_manifest_paths(tmp_path: Path) -> None:
         ]
     )
     assert destination.is_file()
+
+
+def test_dimensionality_manifest_records_noise_scope_and_model_coverage() -> None:
+    title = "Five-function comparison (f₁, f₈, f₁₁, f₁₅, f₂₁)"
+    series = (
+        SeriesSpec("Qwen14 · D=10", "qwen14", "explicit", "baseline", 10, 0.2),
+        SeriesSpec("Qwen14 · D=50", "qwen14", "explicit", "baseline", 50, 0.2),
+    )
+    panel = FigurePanelSpec(title, (1, 8, 11, 15, 21), series)
+    figure = PublicationFigure("05_dimensionality.png", "dimension_final", "", (panel,))
+
+    metadata = PublicationExporter._row_metadata(figure, {title: panel}, [], {}, {}, {}, {})
+
+    assert metadata["shared_noise_coefficients"] == "[0.2]"
+    assert json.loads(metadata["compact_panels"]) == {title: {"functions": [1, 8, 11, 15, 21]}}
+    assert json.loads(metadata["model_coverage_by_panel"]) == {title: {"qwen14": [10, 50]}}
 
 
 def test_high_noise_ecdf_uses_dimension_wide_dynamic_axis_ranges() -> None:

@@ -601,9 +601,19 @@ class FigureRenderer:
                 if value not in category_order:
                     raise ValueError(f"Unexpected sweep category {value!r} in {label}")
                 by_solver[solver].append((value, float(curve[-1])))
-            for solver, points in sorted(by_solver.items(), key=lambda item: _legend_rank(item[0])):
+            draw_order = sorted(
+                by_solver.items(),
+                key=lambda item: (
+                    _series_key(item[0]) not in _BASELINES,
+                    _legend_rank(item[0]),
+                ),
+            )
+            for solver, points in draw_order:
                 observed = dict(points)
                 name = _display_name(solver)
+                marker_symbol = _marker(solver)
+                marker_color = _style(solver)["color"] if marker_symbol == "x" else "white"
+                marker_line_width = 1.4 if marker_symbol == "x" else 1.25
                 figure.add_trace(
                     go.Scatter(
                         x=category_labels,
@@ -614,8 +624,13 @@ class FigureRenderer:
                         legendrank=_legend_rank(solver),
                         showlegend=solver not in seen,
                         line=_style(solver),
-                        marker=dict(size=9, symbol=_marker(solver)),
+                        marker=dict(
+                            size=10,
+                            symbol=marker_symbol,
+                            line=dict(color=marker_color, width=marker_line_width),
+                        ),
                         connectgaps=False,
+                        cliponaxis=False,
                     ),
                     row=row + 1,
                     col=col + 1,

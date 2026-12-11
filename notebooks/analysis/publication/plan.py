@@ -249,6 +249,7 @@ def _sweep_panels(
 ) -> tuple[FigurePanelSpec, ...]:
     """Group sweep points by exact function coverage so unmatched scopes stay separate."""
     by_coverage: dict[tuple[int, ...], list[SeriesSpec]] = defaultdict(list)
+    coverage_records = []
     for level in levels:
         dim, noise = (dimension, level) if varying == "noise" else (int(level), 0.2)
         available_models = tuple(
@@ -260,17 +261,44 @@ def _sweep_panels(
             matched = _matching_functions(index, (model,), dim, noise)
             if not matched:
                 continue
+            coverage_records.append((dim, noise, model, matched))
             condition = f"σ={noise:g}" if varying == "noise" else f"D={dim}"
-            by_coverage[matched].extend(
-                _series_for(
-                    index,
-                    (model,),
-                    dim,
-                    noise,
-                    matched,
-                    condition_label=condition,
+            if varying == "noise":
+                by_coverage[matched].extend(
+                    _series_for(
+                        index,
+                        (model,),
+                        dim,
+                        noise,
+                        matched,
+                        condition_label=condition,
+                    )
                 )
-            )
+    if varying == "dimension":
+        claude_models = tuple(model for model in models if "claude-sonnet-5-5" in model.casefold())
+        claude_has_complete_coverage = bool(claude_models) and all(
+            set(CORE_PROBLEMS).issubset(index.get((model, dim, 0.2, "explicit", "baseline"), set()))
+            for model in claude_models
+            for dim in (10, 50)
+        )
+        function_scopes = (
+            (CORE_PROBLEMS,)
+            if claude_has_complete_coverage
+            else tuple(sorted({record[3] for record in coverage_records}))
+        )
+        for functions in function_scopes:
+            for dim, noise, model, matched in coverage_records:
+                if set(functions).issubset(matched):
+                    by_coverage[functions].extend(
+                        _series_for(
+                            index,
+                            (model,),
+                            dim,
+                            noise,
+                            functions,
+                            condition_label=f"D={dim}",
+                        )
+                    )
     panels = []
     for functions, series in sorted(by_coverage.items()):
         # A reference point can be selected once for each available model at the same
@@ -278,10 +306,16 @@ def _sweep_panels(
         unique = {}
         for item in series:
             unique[(item.label, item.model, item.dimension, item.noise_std)] = item
-        label = f"D={dimension}" if varying == "noise" else "σ=0.2"
+        if varying == "noise":
+            title = f"D={dimension} · f={','.join(map(str, functions))}"
+        else:
+            subscripts = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
+            function_names = ", ".join(f"f{problem}".translate(subscripts) for problem in functions)
+            count_label = {3: "Three", 5: "Five"}.get(len(functions), str(len(functions)))
+            title = f"{count_label}-function comparison ({function_names})"
         panels.append(
             _panel(
-                f"{label} · f={','.join(map(str, functions))}",
+                title,
                 functions,
                 tuple(unique.values()),
                 strict_timeout=False,

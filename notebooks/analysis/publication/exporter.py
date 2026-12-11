@@ -264,6 +264,24 @@ class PublicationExporter:
                 ),
                 columns=figure_spec.columns,
             )
+            if figure_spec.filename == "05_dimensionality.png":
+                noises = {
+                    series.noise_std for panel in figure_spec.panels for series in panel.series
+                }
+                if len(noises) != 1:
+                    raise ValueError("The dimensionality figure requires one shared noise setting.")
+                figure.update_layout(margin={**figure.layout.margin.to_plotly_json(), "t": 78})
+                figure.add_annotation(
+                    text=f"σ = {next(iter(noises)):g}",
+                    xref="paper",
+                    yref="paper",
+                    x=0.5,
+                    y=1.12,
+                    xanchor="center",
+                    yanchor="bottom",
+                    showarrow=False,
+                    font=dict(size=renderer.style.font_size, color=renderer.style.text_color),
+                )
             return figure, {}
         if figure_spec.kind in {"convergence_profiles", "high_noise_profiles"}:
             is_landscape_profiles = figure_spec.filename == "03_landscape_convergence.png"
@@ -305,6 +323,21 @@ class PublicationExporter:
             title: {"functions": specification.problem_ids}
             for title, specification in panel_specs.items()
         }
+        model_coverage = {}
+        shared_noise = ""
+        if figure.filename == "05_dimensionality.png":
+            shared_noise = json.dumps(
+                sorted({series.noise_std for panel in figure.panels for series in panel.series})
+            )
+            model_coverage = {
+                panel.title: {
+                    model: sorted(
+                        {series.dimension for series in panel.series if series.model == model}
+                    )
+                    for model in sorted({series.model for series in panel.series if series.model})
+                }
+                for panel in figure.panels
+            }
         return {
             "group": "publication",
             "figure": Path(figure.filename).stem,
@@ -322,6 +355,8 @@ class PublicationExporter:
             ),
             "plan_version": "v5",
             "compact_panels": "" if figure.kind == "family_bars" else json.dumps(panels),
+            "shared_noise_coefficients": shared_noise,
+            "model_coverage_by_panel": json.dumps(model_coverage, sort_keys=True),
             "aggregate_groups": json.dumps(aggregate_groups),
             "targets": json.dumps(targets),
             "target_set_ids": json.dumps(target_ids, sort_keys=True),
