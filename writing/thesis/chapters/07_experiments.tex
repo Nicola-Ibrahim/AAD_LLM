@@ -1,20 +1,20 @@
 \chapter{Experiments}
 \label{chap:experiments}
 
-The experiments examine whether LLaMEA can synthesize competitive continuous
-optimization algorithms under stochastic fitness evaluation. Following the
-procedure in Chapter~\ref{chap:methodology}, language models generate candidate
+The experiments investigate whether LLaMEA can synthesize continuous
+optimizers that remain competitive under stochastic fitness evaluation.
+Following Chapter~\ref{chap:methodology}, language models generate candidate
 optimizers for specified benchmark and prompt conditions. The selected programs
-are evaluated on problem instances not used during synthesis and compared with
+are benchmarked on instances not used during synthesis and compared with
 CMA-ES, differential evolution (DE), and particle swarm optimization (PSO).
-No further program generation or modification takes place during benchmarking.
+The programs remain unchanged during benchmarking.
 
-The investigation focuses on the influence of noise intensity and considers how
-performance varies with the optimization landscape, problem dimension, and prompt
-configuration. Five selected BBOB functions form the main comparison, while an
-extended study with Qwen3-Coder-Next covers the complete BBOB suite. Performance
-is assessed using convergence curves and target-attainment empirical cumulative
-distribution functions (ECDFs).
+The main investigation examines the influence of noise intensity across five
+BBOB functions, taking into account the optimization landscape, problem
+dimension, and prompt design. An extended investigation with Qwen3-Coder-Next
+covers the complete BBOB suite. Search performance is assessed using
+convergence curves and target-attainment empirical cumulative distribution
+functions (ECDFs).
 
 %=============================================================================
 \section{Experimental Configuration}
@@ -49,12 +49,14 @@ five BBOB families: separable ($f_1$--$f_5$), low or moderately conditioned
 adequate global structure ($f_{15}$--$f_{19}$), and multimodal with weak
 global structure ($f_{20}$--$f_{24}$).
 
-The main configuration uses dimensions $D\in\{2,10,50\}$ and noise
-coefficients $\sigma\in\{0,0.05,0.1,0.2\}$. For GPT-6 Luna and Claude Sonnet
-5.5, the investigation also covers $\sigma\in\{1,2,10\}$ at dimensions 10 and
-50. Evaluation is deterministic when $\sigma=0$; positive coefficients control
-the intensity of heteroscedastic Gaussian noise as defined in
-Section~\ref{sec:problem_evaluation_setup}.
+The main Qwen configuration uses dimensions $D\in\{2,10,50\}$ and noise
+coefficients $\sigma\in\{0,0.05,0.1,0.2\}$. The investigations with GPT-6
+Luna and Claude Sonnet 5.5 cover $D\in\{10,50\}$ and
+$\sigma\in\{0,0.2,1,2,10\}$. Evaluation is deterministic at $\sigma=0$;
+positive values control the intensity of the heteroscedastic Gaussian noise
+defined in Section~\ref{sec:problem_evaluation_setup}. Here, $\sigma$ denotes
+the noise coefficient, not a constant standard deviation across the search
+space.
 
 The framework is implemented in Python and uses IOH to access the BBOB
 functions \cite{deNobel2024,Hansen2021COCO}. The two Qwen2.5-Coder models run
@@ -89,11 +91,11 @@ the Implicit mode uses the same initial task description in both environments.
 Neither provides the numerical noise coefficient. Subsequent feedback may
 nevertheless reveal stochasticity.
 
-The three Qwen models share the main experimental configuration. The Luna and
-Claude investigations focus on dimensions 10 and 50 with the Baseline and
-Vectorization scaffolds; their higher-noise experiments use Baseline.
-Table~\ref{tab:experiment_coverage} summarizes the selected-champion
-conditions.
+The three Qwen models share the main experimental configuration. For Luna and
+Claude, the lower-noise investigations use Baseline and Vectorization, while
+the higher-noise experiments use Baseline only.
+Table~\ref{tab:experiment_coverage} reports the conditions represented by
+selected champions.
 
 \begin{table}[htbp]
     \centering
@@ -147,15 +149,16 @@ $B_{\mathrm{synth}}=100{,}000$ objective evaluations per candidate. The actual
 evaluation count is recorded, although this budget is not strictly enforced
 during synthesis (Section~\ref{subsec:candidate_validation_execution}).
 
-For each condition, the successfully evaluated candidate with the smallest
-clean returned-solution gap is selected as the champion, considering eligible
-candidates from all corresponding synthesis runs. Since the number of runs
-varies, synthesis effort is not uniform across conditions. Selection is based on
-synthesis performance alone.
+For each condition, the champion is the successfully evaluated candidate
+with the smallest clean optimality gap at its returned point. Selection
+considers eligible candidates from all corresponding synthesis runs and uses
+no independent benchmark results. Since the number of runs varies, synthesis
+effort is not uniform across conditions.
 
 Table~\ref{tab:experiment_counts} summarizes the synthesis and benchmark
-records. The analysis comprises 1,722 champions and 34,440 independent
-benchmark trials, excluding the classical references.
+records. The analysis comprises 1,722 eligible champion conditions and 34,440
+benchmark trials for generated optimizers, together with 327 classical
+reference conditions and 6,540 reference trials.
 
 \begin{table}[htbp]
     \centering
@@ -179,11 +182,11 @@ benchmark trials, excluding the classical references.
     \vspace{4pt}
 
     \parbox{\textwidth}{\footnotesize
-        Run counts refer to synthesis run records for the five contributing
-        model identifiers. Candidate counts refer to recorded candidates.
-        Selected and eligible denote champion counts before and after
-        benchmark trace validation, respectively. Trial
-        counts cover eligible champions only and exclude classical references.
+        Run counts cover the five model identifiers contributing recorded
+        candidates. Records under other identifiers with no recorded
+        candidates are excluded. Selected and eligible denote champion
+        counts before and after benchmark trace validation. Trial counts
+        exclude classical references.
     }
 \end{table}
 
@@ -250,14 +253,21 @@ independently established for every historical run.
     \end{tabularx}
 \end{table}
 
-Both performance measures use the clean optimality gaps recorded in the IOH
-traces. At 300 logarithmically spaced checkpoints from 1 to $B_{\mathrm{eval}}$,
-the smallest gap recorded so far is carried forward between observations and
-after termination. Before the first observation, the gap is infinite. Execution failures retain
-any recorded progress; confirmed failures before an observation contribute
-infinite gaps throughout and remain in the ECDF denominator. Only conditions
-with a complete, validated trial schedule are analyzed. Repeated traces are
-resolved using trial identities rather than optimization performance.
+For DE, the initial population is evaluated in addition to the configured
+iterations. The benchmark wrapper therefore enforces the common search budget
+independently of the library's iteration limit.
+
+Both performance measures are based on clean optimality gaps at recorded IOH
+trace observations, rather than a reconstruction of every objective query or
+the noisy values available to the optimizer. At each of 300 logarithmically
+spaced evaluation checkpoints between 1 and $B_{\mathrm{eval}}$, the smallest
+recorded gap is carried forward until another improvement is observed, including
+after termination. Before the first observation, the gap is infinite. Recorded
+progress is retained even when execution fails; a documented failure without
+observations contributes infinite gaps throughout and remains in the ECDF
+denominator. Only conditions with a complete, validated trial schedule enter
+the analysis. Duplicate traces are resolved using trial identities, not
+optimization performance.
 
 Convergence is summarized by the median and interquartile range across the 20
 trials. Non-finite summaries are omitted from logarithmic plots, and finite
@@ -265,8 +275,8 @@ gaps below $10^{-12}$ are displayed at that threshold without changing the
 numerical results.
 
 The ECDF uses 51 logarithmically spaced adaptive accuracy targets per
-function. Bounds are derived from the comparison's traces, counting each
-source trial once. The lower bound is the minimum of the per-trial smallest
+function. Targets are constructed from pooled benchmark traces, counting each
+source trial identity once. The lower bound is the minimum of the per-trial smallest
 positive finite gaps for deterministic comparisons and their fifth percentile
 for comparisons involving noise, floored at $10^{-8}$ and $10^{-3}$,
 respectively. The upper bound is the median of the first positive finite gaps,
@@ -274,206 +284,245 @@ clipped to $[10^2,10^4]$. If a valid range cannot be established, the fallback
 intervals are $[10^{-8},10^2]$ and $[10^{-2},10^3]$, respectively. Comparisons
 mixing deterministic and noisy conditions use the noisy target rule.
 
-Within each comparison, the same function-specific targets apply to all
-methods and conditions, including changes in noise or dimension. Aggregated
-ECDFs give equal weight to each included function. Because the targets are
-data-dependent, percentages from separate comparisons need not represent the
-same accuracy requirements.
+For the overall, noise-intensity, dimensionality, and high-noise comparisons,
+a single target array per function is constructed from the pooled traces of
+these investigations and reused throughout. The full-suite and function-family
+analyses share their own arrays. In the prompt investigations, targets are
+shared within each model and comparison group. This ensures that methods
+compared on the same function set face the same accuracy requirements within
+each comparison. The target construction is specific to this study: because
+the bounds depend on observed benchmark performance, attainment is relative
+to these selected accuracy ranges, not to an externally fixed standard.
 
-Direct comparisons use shared function sets and matched trial schedules.
-Within-model investigations may use different function sets, with references
-evaluated on the corresponding sets. The broader comparisons remain
-descriptive because synthesis effort and recorded execution limits differ.
-Benchmark repetitions characterize the performance of selected programs across
-instances, not the variability of independent synthesis runs. The noise and
-dimensionality investigations concern separately synthesized champions rather
-than the robustness or scalability of a fixed generated program.
+For a fixed configuration, let $g_{m,f,r}(t)$ denote the best recorded clean
+optimality gap for method $m$ on function $f$ in trial $r$ by evaluation
+checkpoint $t$, and let $\tau_{f,j}$ denote its $j$th accuracy target. For a
+set of functions $\mathcal{F}$, aggregate attainment is calculated as
+\begin{equation}
+    E_{m,\mathcal{F}}(t) =
+    \frac{1}{|\mathcal{F}|}
+    \sum_{f\in\mathcal{F}} \frac{1}{20\cdot51}
+    \sum_{r=1}^{20}\sum_{j=1}^{51}
+    \mathbf{1}\!\left[g_{m,f,r}(t)\leq\tau_{f,j}\right].
+    \label{eq:experiment_aggregate_ecdf}
+\end{equation}
+Each function contributes equally to the aggregate. Attainment is the fraction
+of trial--target pairs reached by the given evaluation count; it is not the
+fraction of trials that return the global optimum. Final attainment is
+$E_{m,\mathcal{F}}(B_{\mathrm{eval}})$. Percentages based on different function
+sets or target arrays are not directly comparable.
+
+Direct comparisons use matched function sets and trial schedules. Differences
+in synthesis effort and execution limits nevertheless restrict the analysis to
+descriptive comparisons of selected programs. Some historical timeout settings,
+including those of the classical references, cannot be established from the
+available records. Benchmark repetitions measure performance across instances,
+not variability across independent synthesis runs. In particular, changing
+noise or dimension involves separately synthesized champions rather than
+retesting a fixed generated optimizer.
 
 \FloatBarrier
 
 %=============================================================================
 \section{Results and Analysis}
 \label{sec:benchmark_results}
-%=============================================================================
-
-The analysis first establishes how the synthesized optimizers perform against
-classical references, before examining the influence of noise. Function-specific
-results then show how the aggregate performance varies across landscapes. The
-remaining investigations consider dimensionality, prompt design, and the broader
-BBOB suite.
 
 \subsection{Overall Optimization Performance}
 
-Figure~\ref{fig:experiment_overall_models} compares the four models sharing the
-five-function configuration at $D=10$, using Explicit Baseline champions. Under
-deterministic evaluation, GPT-6 Luna attains 97.8\% of the targets, ahead of the
-classical references. Its attainment decreases to 71.9\% at $\sigma=0.2$, but
-remains the highest among the compared methods. Qwen3-Coder-Next and CMA-ES
-finish close to one another under noise, at 49.2\% and 48.8\%, respectively,
-whereas the two Qwen2.5-Coder variants finish below all three references.
+Figure~\ref{fig:experiment_overall_models} compares the four language models
+with matched coverage of all five selected functions at $D=10$. Under
+deterministic evaluation, the Luna champions attain 98.2\% of the targets,
+compared with 78.4\% for CMA-ES. Under stochastic evaluation, the corresponding
+Luna champions attain 75.4\%, still ahead of the classical references and
+the other generated optimizers in this comparison.
 
-\begin{figure}[!htbp]
+\begin{figure}[htbp]
     \centering
-    \includegraphics[width=\textwidth]{figures/01_overall_effectiveness.png}
-    \caption[Overall optimization performance]{Aggregated ECDFs across
-    $f_1$, $f_8$, $f_{11}$, $f_{15}$, and $f_{21}$ for Explicit Baseline
-    champions and classical references at $D=10$. Both panels use the same
-    function-specific targets.}
+    \includegraphics[width=\textwidth,height=0.76\textheight,keepaspectratio]{images/experiments/01_overall_effectiveness.png}
+    \caption[Overall optimization performance]{Aggregated ECDFs on $f_1$,
+    $f_8$, $f_{11}$, $f_{15}$, and $f_{21}$ at $D=10$ for Explicit Baseline
+    champions and classical references. Deterministic ($\sigma=0$) and
+    stochastic ($\sigma=0.2$) evaluations use the same function-specific
+    accuracy targets.}
     \label{fig:experiment_overall_models}
 \end{figure}
 
-These results establish that stochastic evaluation does not prevent LLaMEA from
-producing competitive optimizers. The differences between the generated programs
-are substantial, however, and competitive performance at one noise coefficient
-does not establish effectiveness under stronger perturbations.
+Under noise, CMA-ES initially attains targets more rapidly than the Luna
+champions but makes little progress later in the search. Luna continues
+improving, and Qwen3-Coder-Next eventually matches the final attainment of
+CMA-ES (53.2\%). Both Qwen2.5-Coder variants finish below all three classical
+references. The benefit of synthesis is therefore not uniform: some generated
+programs remain competitive under noise, whereas others struggle to match
+established methods.
 
 \subsection{Performance Under Increasing Noise}
 
-Figure~\ref{fig:experiment_noise_summary} summarizes the final target attainment
-across noise coefficients in 10 and 50 dimensions. The five-function comparisons
-include the Qwen and Luna champions; Claude is assessed alongside the references
-on Sphere, Rosenbrock, and Discus. Targets are shared across the noise coefficients
-within each sweep, so changes in attainment reflect performance against the same
-accuracy requirements.
+The extent to which competitive performance persists under stronger noise
+is examined in Figure~\ref{fig:experiment_noise_summary}. The figure compares
+final attainment across the tested coefficients at $D=10$ and $D=50$. At
+$\sigma=0$ and $0.2$, Claude and the references are compared on Sphere,
+Rosenbrock, and Discus. At higher coefficients, the comparison includes
+Claude on all five selected functions.
 
-\begin{figure}[!htbp]
+\begin{figure}[htbp]
     \centering
-    \includegraphics[width=\textwidth,height=0.58\textheight,keepaspectratio]{figures/02_noise_intensity.png}
+    \includegraphics[width=\textwidth,height=0.76\textheight,keepaspectratio]{images/experiments/02_noise_intensity.png}
     \caption[Influence of noise intensity]{Final ECDF attainment for Explicit
-    Baseline champions and classical references across noise coefficients.
-    The upper row covers the five selected functions; the lower row covers
-    $f_1$, $f_8$, and $f_{11}$. Markers denote evaluated configurations;
-    connecting lines guide the eye. The coefficients are shown at categorical
-    spacing. Targets are shared within each sweep, but not necessarily across
-    dimensions.}
+    Baseline champions and classical references at $B_{\mathrm{eval}}=100{,}000$.
+    Rows correspond to $D=10$ and $D=50$; the left column uses $f_1$, $f_8$,
+    and $f_{11}$, and the right column uses all five selected functions.
+    Noise coefficients are discrete experimental settings shown at categorical
+    spacing. Lines guide the eye between adjacent measured conditions; missing
+    markers do not represent zero attainment.}
     \label{fig:experiment_noise_summary}
 \end{figure}
 
-In 10 dimensions, the Qwen champions generally attain fewer targets under
-stochastic evaluation than without noise. The decline is not monotonic: for
-Qwen3-Coder-Next, attainment falls from 69.6\% at $\sigma=0$ to 41.3\% at
-$\sigma=0.1$, before recovering to 52.0\% at $\sigma=0.2$. Since a different
-program is synthesized for each coefficient, such variations cannot be
-attributed solely to the increasing noise intensity.
+For the Qwen models, increasing noise generally reduces attainment, but the
+change is not monotonic. At $D=10$, Qwen3-Coder-Next decreases from 70.8\%
+without noise to 42.8\% at $\sigma=0.1$, then recovers to 53.2\% at
+$\sigma=0.2$. Since each coefficient has its own synthesized champion, such
+variations may reflect differences between the generated programs as well as
+the evaluation conditions.
 
-The wider noise range reveals a more pronounced decline. At $\sigma=2$, Luna
-still attains 41.2\% of the targets in the five-function sweep, compared with
-19.9\% for DE and 15.5\% for CMA-ES. At $\sigma=10$, its attainment falls to
-15.7\%, below DE. The deterioration is also evident in 50 dimensions, where
-Luna's attainment decreases from 50.7\% at $\sigma=0.2$ to 7.5\% at
-$\sigma=10$. On the three-function set, Claude's attainment decreases from
-70.1\% to 6.3\% over the same coefficients at $D=50$.
+On the three-function set, Claude attains all targets without noise at
+$D=10$ and 81.6\% at $\sigma=0.2$. The corresponding values at $D=50$ are
+88.3\% and 70.1\%. Across the five functions, Luna's attainment at $D=10$
+falls from 75.4\% at $\sigma=0.2$ to 18.0\% at $\sigma=10$. The high-noise
+configurations allow Luna and Claude to be compared on the same five
+landscapes and expose differences in the progress of their searches.
 
-A complementary comparison evaluates Luna and Claude on all five functions at
-$\sigma\in\{1,2,10\}$. Both models finish ahead of the classical references
-at $\sigma=1$ and $2$ in dimensions 10 and 50. At $\sigma=10$, this advantage
-no longer holds: DE finishes ahead of both models in both dimensions. These
-comparisons use condition-specific targets and therefore establish relative
-performance at each coefficient rather than a common measure of accuracy
-across coefficients.
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth,height=0.78\textheight,keepaspectratio]{images/experiments/08_high_noise_comparison.png}
+    \caption[Optimization under high noise]{Aggregated ECDFs for GPT-6 Luna,
+    Claude Sonnet 5.5, and the classical references on the five selected
+    functions at $\sigma\in\{1,2,10\}$ (Explicit Baseline). Rows correspond
+    to increasing noise coefficients; columns correspond to $D=10$ and
+    $D=50$. The columns use different vertical-axis ranges (0--60\% and
+    0--25\%, respectively), each shared across its three panels. Accuracy
+    targets are identical to those used in Figure~\ref{fig:experiment_noise_summary}.}
+    \label{fig:experiment_high_noise}
+\end{figure}
+
+Figure~\ref{fig:experiment_high_noise} shows how these results develop over
+the evaluation budget. At $D=10$ and $\sigma=1$, Luna and Claude attain
+57.2\% and 48.0\% of the targets, respectively, compared with 23.0\% for
+CMA-ES, the leading reference by final attainment. Both generated sets of
+champions also finish ahead of the references at $\sigma=2$. In 50 dimensions,
+Claude has the highest final attainment at both coefficients, reaching 21.9\%
+at $\sigma=1$ and 12.2\% at $\sigma=2$. Much of the advantage emerges late
+in the search, after the reference curves have begun to level off.
+
+At $\sigma=10$, DE finishes ahead of both models in each dimension. In 10
+dimensions, however, its attainment of 21.7\% is close to Claude's 21.5\%;
+the difference should not be interpreted as a decisive advantage. In 50
+dimensions, all methods attain no more than 5\% of the targets. These outcomes
+show that competitive search progress is possible under substantial noise,
+while also revealing its limits against the shared accuracy requirements.
+
+\FloatBarrier
 
 \subsection{Performance Across Individual Landscapes}
 
-The aggregate results conceal considerable variation between functions.
-Figure~\ref{fig:experiment_models_conv} examines the individual convergence
-profiles at $D=10$ and $\sigma=0.2$. On Sphere, Qwen3-Coder-Next, Luna, and
-CMA-ES reach a median recorded gap of zero. On Rosenbrock, the same methods
-and DE finish with median gaps between approximately 7.36 and 9.27. The
-Qwen 14B champion, in contrast, retains a gap above $7.7\times10^4$.
+To understand the differences behind the aggregate results, the individual
+convergence profiles at $D=10$ and $\sigma=0.2$ are examined in
+Figure~\ref{fig:experiment_models_conv}. Several methods reach a recorded
+median gap of zero on Sphere. On Rosenbrock, the final median gaps for
+Qwen3-Coder-Next, Claude, Luna, DE, and CMA-ES lie between 7.36 and 9.27,
+whereas the Qwen 14B champion retains a gap above $7.7\times10^4$. The
+relative performance of the generated optimizers thus depends strongly on
+the landscape.
 
-\begin{figure}[!htbp]
+\begin{figure}[htbp]
     \centering
-    \includegraphics[width=\textwidth,height=0.58\textheight,keepaspectratio]{figures/03_landscape_convergence.png}
+    \includegraphics[width=\textwidth,height=0.78\textheight,keepaspectratio]{images/experiments/03_landscape_convergence.png}
     \caption[Landscape-specific convergence]{Convergence on the five selected
-    BBOB functions at $D=10$ and $\sigma=0.2$ (Explicit Baseline).
-    Claude is included on $f_1$, $f_8$, and $f_{11}$. Lines show the median
-    recorded clean best-so-far gap and shaded regions the interquartile range.}
+    functions at $D=10$ and $\sigma=0.2$ (Explicit Baseline). Lines show the
+    median recorded clean best-so-far optimality gap and shading shows the
+    interquartile range across 20 trials. Vertical-axis ranges differ by
+    function; gaps below $10^{-12}$, including zero, are displayed at that
+    threshold. Claude is represented on $f_1$, $f_8$, and $f_{11}$.}
     \label{fig:experiment_models_conv}
 \end{figure}
 
-Discus provides a different outcome. DE reaches a median gap of 0.71, compared
-with 3.25 for Luna and 74.32 for Qwen3-Coder-Next. The Claude champion reaches a
-recorded median gap of zero, demonstrating that strong performance on this
-ill-conditioned landscape is possible, although the result cannot be generalized
-to the entire function family. Luna's advantage is more evident on the two
-multimodal functions. On Gallagher, for example, its median gap is approximately
-$1.9\times10^{-9}$, compared with 1.95 for DE, which has the smallest final median
-gap among the classical references.
+On Discus, Claude reaches a recorded median gap of zero, while DE and Luna
+retain gaps of 0.71 and 3.25, respectively. The result is notable given the
+strong ill-conditioning of this function, but does not establish an advantage
+across the entire ill-conditioned family. Luna's clearest advantage over the
+references in this comparison occurs on the multimodal landscapes. On
+Gallagher, its final median gap is approximately $1.9\times10^{-9}$, compared
+with 1.95 for DE, the most accurate reference by this measure.
 
-Search progress must nevertheless be distinguished from the ability to return a
-solution. The Luna champion on Rastrigin reaches a median recorded gap of
-$1.68\times10^{-2}$, but all 20 trials exceed the 30-second execution limit after
-approximately 99,400 evaluations. Across the 34,440 eligible generated-optimizer
-trials, 320 terminate unsuccessfully. Their recorded progress remains in the
-performance profiles according to the benchmark protocol. Consequently, the
-curves characterize the quality of points encountered during search, not the
-reliability of the returned solutions.
+Rastrigin exposes a limitation of evaluating search progress alone. Although
+the Luna champion reaches a median recorded gap of $1.68\times10^{-2}$, all
+20 trials time out. Across the generated optimizers, 320 of 34,440 benchmark
+trials terminate unsuccessfully (approximately 0.93\%), all with valid
+recorded observations. The reported curves retain this progress, but finding
+an accurate point does not guarantee that the program returns it successfully.
 
-Rosenbrock illustrates how the relative performance changes under stronger
-perturbations (Figure~\ref{fig:experiment_luna_noise_conv}). At $\sigma=1$,
-both Luna and Claude finish with smaller median gaps than the classical
-references. At $\sigma=2$, the Luna champion retains a median gap of 10.77,
-whereas DE reaches approximately $4.14\times10^3$. At $\sigma=10$, DE achieves
-a smaller final gap than either generated champion. This individual example
-complements the aggregate noise analysis by showing the attainable accuracy
-on a particular landscape.
+The convergence profiles on Rosenbrock under higher noise provide a closer
+view of the deterioration observed in the aggregate results. As shown in
+Figure~\ref{fig:experiment_luna_noise_conv}, Luna retains median gaps of 7.41
+and 10.77 at $\sigma=1$ and $2$, respectively. At the latter coefficient, DE,
+the strongest reference by final median gap, retains a gap of approximately
+$4.14\times10^3$. At $\sigma=10$, Luna's gap rises to approximately
+$1.43\times10^4$, and DE finishes with a smaller gap of $3.53\times10^3$.
+The example shows the magnitude of the accuracy differences underlying the
+high-noise attainment curves.
 
-\begin{figure}[!htbp]
+\begin{figure}[htbp]
     \centering
-    \includegraphics[width=\textwidth]{figures/04_high_noise_rosenbrock.png}
-    \caption[High-noise convergence on Rosenbrock]{Convergence of Luna and
-    Claude Explicit Baseline champions and the classical references on
-    Rosenbrock at $D=10$, for $\sigma=1$, $2$, and $10$. Each champion is
-    synthesized for its corresponding noise coefficient. Lines and shaded
-    regions show the median and interquartile range of recorded clean gaps.}
+    \includegraphics[width=\textwidth,height=0.76\textheight,keepaspectratio]{images/experiments/04_high_noise_rosenbrock.png}
+    \caption[High-noise convergence on Rosenbrock]{Median convergence and
+    interquartile ranges on Rosenbrock ($f_8$) at $D=10$ for Explicit
+    Baseline champions of Luna and Claude and the classical references.
+    The panels use a common vertical-axis range and correspond to
+    $\sigma=1$, $2$, and $10$.}
     \label{fig:experiment_luna_noise_conv}
 \end{figure}
 
+\FloatBarrier
+
 \subsection{Influence of Dimensionality}
 
-The preceding analysis establishes that the benefits of algorithm synthesis
-depend on both noise and landscape. Figure~\ref{fig:experiment_dims_ecdf}
-examines another source of difficulty: increasing the problem dimension while
-keeping the evaluation budget fixed at 100,000 and the noise coefficient at
-$\sigma=0.2$.
+The next comparison considers larger search spaces while keeping the noise
+coefficient at $\sigma=0.2$ and the absolute evaluation budget fixed
+(Figure~\ref{fig:experiment_dims_ecdf}). Across the five selected functions,
+the Qwen 32B champions attain almost all targets at $D=2$, but only 7.8\%
+at $D=50$. Qwen3-Coder-Next also declines, from 81.4\% to 21.3\%. At $D=50$,
+Luna attains 39.6\%, ahead of CMA-ES (33.6\%), whereas the two Qwen2.5-Coder
+variants finish close to DE.
 
-\begin{figure}[!htbp]
+\begin{figure}[htbp]
     \centering
-    \includegraphics[width=\textwidth]{figures/05_dimensionality.png}
-    \caption[Influence of dimensionality]{Final ECDF attainment for Explicit
-    Baseline champions and references at $\sigma=0.2$. The left panel covers
-    all five selected functions; the right panel covers $f_1$, $f_8$, and
-    $f_{11}$. Targets are shared across dimensions within each comparison.
-    Markers indicate evaluated configurations.}
+    \includegraphics[width=\textwidth,height=0.76\textheight,keepaspectratio]{images/experiments/05_dimensionality.png}
+    \caption[Influence of dimensionality]{Final ECDF attainment at
+    $\sigma=0.2$ for Explicit Baseline champions and classical references
+    with a budget of 100,000 evaluations. Panel (a) uses $f_1$, $f_8$, and
+    $f_{11}$; panel (b) uses all five selected functions. Luna and Claude
+    are investigated at $D=10$ and $D=50$ only. Lines connect measured
+    configurations and do not imply performance at intermediate dimensions.}
     \label{fig:experiment_dims_ecdf}
 \end{figure}
 
-The decline is particularly pronounced for Qwen2.5-Coder-32B, whose attainment
-falls from 99.5\% at $D=2$ to 5.7\% at $D=50$. Qwen3-Coder-Next also
-attains substantially fewer targets as the dimension increases, from 73.4\%
-to 18.5\%. Luna remains competitive in 50 dimensions, attaining 36.4\% against
-30.9\% for CMA-ES in the five-function comparison. Claude's attainment on the
-three-function set decreases from 81.6\% at $D=10$ to 70.1\% at $D=50$.
-
-These results indicate that higher-dimensional problems remain challenging
-for algorithm synthesis under the fixed budget. They do not measure the
-scalability of individual generated programs, since a separate champion is
-selected for each dimension. Moreover, the number of evaluations available per
-variable decreases with dimension.
+On the three-function set, all five language models can be compared at
+$D=10$ and $D=50$. Claude has the highest final attainment at both dimensions,
+decreasing from 81.6\% to 70.1\%, while Luna decreases from 67.7\% to 51.6\%.
+These results show a smaller reduction for Claude on the matched landscapes.
+At higher dimensions, however, fewer evaluations are available per variable
+under the fixed budget. The comparison therefore describes condition-specific
+synthesis performance rather than the scalability of one optimizer.
 
 \subsection{Influence of Prompt Design}
 
-The performance differences raise the question of whether the synthesis process
-can benefit from more specific instructions. Table~\ref{tab:experiment_prompts}
-summarizes the scaffold and environment-information investigations at $D=10$
-and $\sigma=0.2$. The two parts of the table use their respective target arrays;
-comparisons are therefore made within each part rather than between their
-absolute percentages.
+Table~\ref{tab:experiment_prompts} examines whether additional prompt
+instructions or explicit information about stochastic evaluation lead to
+better selected programs at $D=10$ and $\sigma=0.2$.
 
 \begin{table}[htbp]
     \centering
     \caption[Prompt design comparison]{Final ECDF attainment (\%) for prompt
-    scaffolds in Explicit mode and for information modes with the Baseline
+    scaffolds in Explicit mode and information modes with the Baseline
     scaffold, at $D=10$ and $\sigma=0.2$.}
     \label{tab:experiment_prompts}
     \small
@@ -492,97 +541,101 @@ absolute percentages.
         \hline
     \end{tabularx}
     \vspace{4pt}
-
     \parbox{\textwidth}{\footnotesize
         Claude uses $f_1$, $f_8$, and $f_{11}$; the other rows use all five
         selected functions. Dashes denote scaffolds not investigated for that
-        model. The two comparison groups use separate target arrays, shared
-        among their respective conditions.}
+        model. Each comparison group uses its own targets per model.
+        Percentages are comparable within a row and group, but not across
+        groups or models.}
 \end{table}
 
-The strongest improvement over the Baseline scaffold occurs for Qwen 14B,
-whose attainment increases from 19.9\% to 49.1\% with Thinking. Vectorization
-produces the highest attainment for Qwen 32B and Luna, while Baseline remains
-preferable for Qwen3-Coder-Next in this comparison. The two Claude scaffolds
-perform almost identically on the three shared functions. Additional guidance
-can therefore improve the selected programs, but no scaffold is consistently
-preferable. Since the shared prompt already contains instructions on array
-operations and algorithm descriptions, the comparison concerns the effect of
-additional instructions rather than the presence or absence of vectorization
-or reasoning in the generated code.
+Thinking yields the largest observed improvement over Baseline for Qwen 14B,
+from 19.9\% to 49.1\%. Vectorization produces the highest attainment for
+Qwen 32B and Luna, whereas Baseline gives the strongest Qwen3-Coder-Next
+results. Claude's two scaffolds perform almost identically. No additional
+scaffold is consistently preferable. Since the shared prompt already contains instructions on array
+operations and algorithm descriptions, the comparison concerns additional
+instructions, rather than the presence or absence of vectorized operations or
+reasoning in the generated code.
 
 Explicit information about stochastic evaluation is likewise not consistently
 beneficial. Removing it from the initial task description raises attainment
 from 18.3\% to 55.5\% for Qwen 14B and from 81.9\% to 90.1\% for Luna.
-Qwen3-Coder-Next shows a smaller advantage in the opposite direction. These
-observations indicate that useful optimizers can emerge without an explicit
-initial description of the noisy environment, although feedback during synthesis
-may still reveal stochasticity.
+Qwen3-Coder-Next shows a smaller difference in the opposite direction. Useful
+optimizers can therefore emerge without an explicit initial description of the
+stochastic environment, although feedback during synthesis may reveal its
+properties. These comparisons describe the selected champions rather than
+estimating a causal effect of prompt changes across independent synthesis runs.
+
+\FloatBarrier
 
 \subsection{Extended BBOB Investigation}
 
-The five selected functions provide contrasting landscapes, but cannot establish
-how well the approach performs across the broader benchmark suite. The final
-investigation therefore considers Qwen3-Coder-Next Explicit Baseline champions
-on all 24 BBOB functions at $D=10$ and $\sigma=0.2$.
+To examine whether the results on the selected landscapes extend to a broader
+benchmark, Qwen3-Coder-Next Explicit Baseline champions are evaluated on all
+24 BBOB functions at $D=10$ and $\sigma=0.2$.
 
-\begin{figure}[!htbp]
+\begin{figure}[htbp]
     \centering
-    \includegraphics[width=0.88\textwidth]{figures/06_full_suite.png}
+    \includegraphics[width=0.88\textwidth,height=0.76\textheight,keepaspectratio]{images/experiments/06_full_suite.png}
     \caption[Extended BBOB investigation]{Aggregated ECDF across all 24 BBOB
     functions for Qwen3-Coder-Next Explicit Baseline champions and classical
-    references at $D=10$ and $\sigma=0.2$. Each function has equal weight.}
+    references at $D=10$ and $\sigma=0.2$. Each function receives equal weight.}
     \label{fig:experiment_full_suite}
 \end{figure}
 
 As Figure~\ref{fig:experiment_full_suite} shows, CMA-ES attains 57.3\% of the
 targets by approximately $10^3$ evaluations, compared with 17.5\% for the
-generated champions. The difference narrows as the search progresses. The
-champions reach 61.9\% at the budget limit, ahead of PSO (55.7\%) but below
-CMA-ES (72.3\%) and DE (68.8\%). Their later progress only partly compensates
-for the lower early attainment.
+generated champions. By approximately $10^4$ evaluations, CMA-ES has nearly
+reached its final attainment. Qwen3-Coder-Next continues improving, from
+39.1\% at that point to 61.9\% at the budget limit. It finishes ahead of PSO
+(55.7\%) but below CMA-ES (72.3\%) and DE (68.8\%). Later search progress
+therefore only partly compensates for weaker early attainment.
 
-\begin{figure}[!htbp]
+\begin{figure}[htbp]
     \centering
-    \includegraphics[width=\textwidth]{figures/07_function_families.png}
-    \caption[Performance by BBOB function family]{Final ECDF attainment within
-    the five BBOB function families, using the same trials and targets as
-    Figure~\ref{fig:experiment_full_suite}. Functions receive equal weight
-    within each family.}
+    \includegraphics[width=\textwidth,height=0.76\textheight,keepaspectratio]{images/experiments/07_function_families.png}
+    \caption[Performance by BBOB function family]{Final ECDF attainment
+    within the five BBOB function families using the same trials and accuracy
+    targets as Figure~\ref{fig:experiment_full_suite}. Each function receives
+    equal weight within its family.}
     \label{fig:experiment_function_families}
 \end{figure}
 
 The family-level results in Figure~\ref{fig:experiment_function_families}
-help identify where the full-suite shortfall occurs. On highly ill-conditioned
+clarify where the generated optimizers struggle. On highly ill-conditioned
 functions, Qwen3-Coder-Next attains 44.4\% of the targets, compared with
-64.0\% for CMA-ES and 69.3\% for DE. Its performance is more competitive on
-multimodal functions with weak global structure, where attainment reaches
-70.4\%, ahead of CMA-ES and PSO and close to DE. Individual functions can
-still differ markedly from their family profile. On Attractive Sector ($f_6$),
-the generated champion attains 89.0\% of the targets, ahead of all three
-references; on the Ellipsoidal function ($f_{10}$), attainment is only 21.0\%.
+64.0\% for CMA-ES and 69.3\% for DE. Its results are also below all three
+references on the separable family. Performance is more competitive on
+multimodal functions with weak global structure, where its attainment of
+70.4\% exceeds CMA-ES and PSO and approaches that of DE. Nevertheless, it does
+not lead any of the five families by final aggregate attainment.
 
-The full-suite results thus qualify the more promising outcomes on individual
-landscapes. They demonstrate that effective programs can be synthesized for a
-range of problems, but do not establish an overall advantage over established
-methods. This investigation concerns Qwen3-Coder-Next at the specified
-configuration and cannot be generalized to the other language models.
+Individual functions vary even within these groups. The generated champion
+on Attractive Sector ($f_6$) attains 89.0\% of the targets, ahead of all three
+references, whereas the champion on the highly ill-conditioned Ellipsoidal
+function ($f_{10}$) attains only 21.0\%. The full-suite investigation thus
+provides a more balanced assessment than isolated successful examples. Its
+scope is restricted to Qwen3-Coder-Next under the specified configuration;
+it does not establish the performance of the other language models over the
+complete suite.
 
 \FloatBarrier
 
 \subsection{Summary of Findings}
 
-The experiments show that LLaMEA can synthesize continuous optimizers that make
-competitive search progress on unseen BBOB instances under stochastic evaluation.
-The advantage over classical references depends on the noise intensity,
-landscape, and dimension. In particular, Luna and Claude produce competitive
-champions under substantial perturbations, but DE leads at the highest noise
-coefficient in their shared five-function comparisons.
+The experiments show that LLaMEA can synthesize continuous optimizers that
+make competitive search progress on unseen instances under stochastic
+evaluation. In particular, Luna and Claude attain more targets than the
+classical references at $\sigma=1$ and $2$ on the five selected functions.
+This advantage does not persist at $\sigma=10$, and higher dimensions
+generally reduce final attainment under the fixed evaluation budget.
 
-Neither additional prompt guidance nor explicit information about stochasticity
-consistently improves the selected programs. The extended BBOB investigation
-further shows that strong individual results do not guarantee superior aggregate
-performance. Together with the observed execution failures, these findings
-support LLaMEA as a means of synthesizing optimizers for specified noisy problems,
-while leaving the reliability of returned solutions and the robustness of a
-fixed generated algorithm across changing conditions as separate questions.
+Neither additional prompt guidance nor explicit information about noise
+consistently improves the selected programs. The full-suite investigation
+also shows that strong results on individual landscapes need not translate
+into superior aggregate performance. The findings support LLM-based synthesis
+for specified noisy optimization problems, but do not establish the general
+superiority of generated optimizers. Reliable solution return, variability
+across synthesis runs, and robustness of a fixed generated optimizer to
+changing conditions remain separate questions.
