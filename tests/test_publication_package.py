@@ -8,11 +8,20 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from notebooks.analysis.publication.analysis import PublicationAnalysis, PublicationPanel
+from notebooks.analysis.publication.analysis import (
+    PreparedPublication,
+    PublicationAnalysis,
+    PublicationPanel,
+)
 from notebooks.analysis.publication.data import Discovery, PublicationData
 from notebooks.analysis.publication.exporter import PublicationExporter
 from notebooks.analysis.publication.plan import PublicationPlanner
-from notebooks.analysis.publication.render import FigureRenderer, PublicationStyle, _style
+from notebooks.analysis.publication.render import (
+    FigureRenderer,
+    PublicationStyle,
+    _marker,
+    _style,
+)
 
 from benchmark.domain.vos import RunTrace
 
@@ -86,8 +95,8 @@ def test_renderer_uses_prepared_curves_without_calculating_them() -> None:
         RunTrace(evaluations=np.array([1, 10]), raw_objectives=np.array([3.0, 0.25])),
     ]
     panels = [
-        PublicationPanel(1, "", {"Solver": runs}),
-        PublicationPanel(8, "", {"Solver": runs}),
+        PublicationPanel(1, "", {"Qwen2.5-Coder-14B": runs}),
+        PublicationPanel(8, "", {"Qwen2.5-Coder-14B": runs}),
     ]
     prepared = analysis.prepare(panels, {1: [1.0], 8: [1.0]})
     aggregates = analysis.aggregate_panels({"All selected functions": panels}, prepared)
@@ -103,8 +112,8 @@ def test_renderer_uses_prepared_curves_without_calculating_them() -> None:
 
     noise_panels = {
         "Noise comparison": [
-            PublicationPanel(1, "σ = 0", {"Champion · σ = 0": runs}),
-            PublicationPanel(8, "σ = 0", {"Champion · σ = 0": runs}),
+            PublicationPanel(1, "σ = 0", {"GPT-6 Luna · σ = 0": runs}),
+            PublicationPanel(8, "σ = 0", {"GPT-6 Luna · σ = 0": runs}),
         ]
     }
     compact_prepared = analysis.prepare(
@@ -128,7 +137,8 @@ def test_five_panel_layout_centers_the_complete_final_subplot() -> None:
     analysis = PublicationAnalysis(budget=100)
     runs = [RunTrace(evaluations=np.array([1, 10]), raw_objectives=np.array([2.0, 0.5]))]
     panels = [
-        PublicationPanel(problem, f"f{problem}", {"Solver": runs}) for problem in (1, 8, 11, 15, 21)
+        PublicationPanel(problem, f"f{problem}", {"Qwen2.5-Coder-14B": runs})
+        for problem in (1, 8, 11, 15, 21)
     ]
     prepared = analysis.prepare(panels, {problem: [1.0] for problem in (1, 8, 11, 15, 21)})
     figure, _, _ = FigureRenderer().build_profiles(panels, prepared, budget=100, center_last=True)
@@ -161,10 +171,12 @@ def test_condition_sweep_draws_gapped_observations_without_connecting_missing_le
     assert list(trace.y) == [0.4, None, 0.8]
 
 
-def test_model_and_reference_colors_are_stable_and_distinct() -> None:
+def test_model_and_reference_styles_are_stable_and_distinct() -> None:
     model_names = (
         "qwen2.5-coder-14b-instruct-q4_k_m.gguf",
+        "gwdg.qwen2.5-coder-14b-instruct-q4_k_m.gguf",
         "qwen2.5-coder-32b-instruct-q4_k_m.gguf",
+        "gwdg.qwen2.5-coder-32b-instruct-q4_k_m.gguf",
         "gwdg.qwen3-coder-next",
         "openai.gpt-6-luna",
         "GPT-6 Luna · σ=2",
@@ -175,11 +187,79 @@ def test_model_and_reference_colors_are_stable_and_distinct() -> None:
         "PSO",
     )
     colors = [_style(name)["color"] for name in model_names]
+    assert colors == [
+        "#0072B2",
+        "#0072B2",
+        "#009E73",
+        "#009E73",
+        "#D55E00",
+        "#CC79A7",
+        "#CC79A7",
+        "#7851A9",
+        "#7851A9",
+        "#222222",
+        "#606060",
+        "#999999",
+    ]
+    distinct_colors = (colors[0], colors[2], colors[4], colors[5], colors[7], *colors[9:])
+    assert len(set(distinct_colors)) == 8
+    assert [_marker(name) for name in model_names] == [
+        "circle",
+        "circle",
+        "square",
+        "square",
+        "triangle-up",
+        "diamond",
+        "diamond",
+        "x",
+        "x",
+        "circle",
+        "square",
+        "diamond",
+    ]
+    assert [_style(name)["dash"] for name in model_names[9:]] == ["dash", "dashdot", "dot"]
+    with pytest.raises(ValueError, match="No publication style is registered"):
+        _style("unrecognized-model")
 
-    assert colors[3] == colors[4] == "#CC6677"
-    assert colors[5] == colors[6] == "#B85C00"
-    distinct_series = (colors[0], colors[1], colors[2], colors[3], colors[5], *colors[7:])
-    assert len(set(distinct_series)) == 8
+
+def test_family_bars_use_registered_colors_and_hatching() -> None:
+    figure = FigureRenderer().build_family_bars(
+        {
+            "Separable": {
+                "Qwen2.5-Coder-14B": np.array([0.6]),
+                "Qwen2.5-Coder-32B": np.array([0.5]),
+                "Qwen3-Coder-Next": np.array([0.4]),
+                "GPT-6 Luna": np.array([0.3]),
+                "Claude Sonnet 5.5": np.array([0.2]),
+                "CMA-ES": np.array([0.7]),
+                "DE": np.array([0.8]),
+                "PSO": np.array([0.9]),
+            }
+        }
+    )
+
+    assert {trace.marker.color for trace in figure.data} == {
+        "#0072B2",
+        "#009E73",
+        "#D55E00",
+        "#CC79A7",
+        "#7851A9",
+        "#222222",
+        "#606060",
+        "#999999",
+    }
+    assert {trace.marker.pattern.shape for trace in figure.data} == {
+        "/",
+        "\\",
+        "x",
+        ".",
+        "+",
+        "-",
+        "|",
+        "",
+    }
+    assert {trace.marker.pattern.size for trace in figure.data} == {12}
+    assert {trace.marker.pattern.solidity for trace in figure.data} == {0.2}
 
 
 def test_compact_aggregation_merges_distinct_series_for_the_same_function() -> None:
@@ -202,7 +282,7 @@ def test_compact_aggregation_merges_distinct_series_for_the_same_function() -> N
 def test_renderer_applies_custom_style_and_default_constructor() -> None:
     renderer = FigureRenderer(PublicationStyle(panel_width=720, font_size=21))
     runs = [RunTrace(evaluations=np.array([1]), raw_objectives=np.array([1.0]))]
-    panels = [PublicationPanel(1, "", {"Solver": runs})]
+    panels = [PublicationPanel(1, "", {"gwdg.qwen3-coder-next": runs})]
     analysis = PublicationAnalysis(budget=100)
     prepared = analysis.prepare(panels, {1: [1.0]})
     figure, _, _ = renderer.build_profiles(panels, prepared, budget=100)
@@ -225,3 +305,37 @@ def test_exporter_validates_unique_png_manifest_paths(tmp_path: Path) -> None:
         ]
     )
     assert destination.is_file()
+
+
+def test_high_noise_ecdf_uses_dimension_wide_dynamic_axis_ranges() -> None:
+    titles = (
+        "D=10 · σ=1",
+        "D=50 · σ=1",
+        "D=10 · σ=2",
+        "D=50 · σ=2",
+        "D=10 · σ=10",
+        "D=50 · σ=10",
+    )
+    panels = {title: [object()] for title in titles}
+    groups = {title: title.split(" · ", 1)[0] for title in titles}
+    values = {
+        title: {"GPT-6 Luna": np.full(4, 0.58 if groups[title] == "D=10" else 0.21)}
+        for title in titles
+    }
+    prepared = PreparedPublication(np.array([1, 10, 100, 1000]), {1: [1.0]}, {})
+
+    figure, _ = FigureRenderer().build_compact_ecdf(
+        panels, prepared, values, budget=1000, y_axis_groups=groups
+    )
+
+    for axis_number in (1, 3, 5):
+        suffix = "" if axis_number == 1 else str(axis_number)
+        assert tuple(getattr(figure.layout, f"yaxis{suffix}").range) == (0.0, 0.6)
+    for axis_number in (2, 4, 6):
+        axis = getattr(figure.layout, f"yaxis{axis_number}")
+        assert tuple(axis.range) == (0.0, 0.25)
+        assert axis.showticklabels is True
+    assert figure.layout.meta["dimension_y_scales"] == {
+        "D=10": {"range_percent": [0, 60], "tick_percent": 10},
+        "D=50": {"range_percent": [0, 25], "tick_percent": 5},
+    }

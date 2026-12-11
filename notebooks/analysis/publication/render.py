@@ -10,14 +10,12 @@ import plotly.graph_objects as go
 from notebooks.analysis.benchmark.plotting.style import (
     FONT_FAMILY,
     get_rgba_fill,
-    get_solver_line_style,
 )
 from notebooks.analysis.publication.analysis import (
     DEFAULT_BUDGET,
     PreparedPublication,
     PublicationPanel,
 )
-from notebooks.analysis.publication.plan import model_display_name
 from plotly.subplots import make_subplots
 
 
@@ -56,30 +54,33 @@ class PublicationStyle:
 
 
 _STYLE = PublicationStyle()
-# Canonical display name, color, and dash. Keep these fixed across comparisons.
+# Canonical display name, color, dash, marker, and bar hatch for every series.
+# Colors are never allocated from series order or from Plotly's default cycle.
 _SERIES_STYLE = {
-    "cma-es": ("CMA-ES", "#444444", "dash", "circle"),
-    "de": ("DE", "#44AA99", "dot", "square"),
-    "pso": ("PSO", "#999933", "dashdot", "diamond"),
-    "qwen2.5-coder-14b": ("Qwen 14B", "#AA4499", "longdashdot", "circle"),
-    "qwen2.5-coder-32b": ("Qwen 32B", "#117733", "longdash", "square"),
-    "qwen3-coder-next": ("Qwen3", "#0072B2", "solid", "diamond"),
-    "gpt-6 luna": ("Luna", "#CC6677", "longdashdot", "triangle-up"),
-    "gpt-6-luna": ("Luna", "#CC6677", "longdashdot", "triangle-up"),
-    "claude-sonnet-5-5": ("Claude Sonnet 5.5", "#B85C00", "dashdot", "hexagon"),
-    "baseline": ("Baseline", "#0072B2", "solid", "circle"),
-    "thinking": ("Thinking", "#AA4499", "dash", "square"),
-    "vectorization": ("Vectorization", "#117733", "longdash", "diamond"),
-    "guided": ("Guided", "#B85C00", "longdashdot", "triangle-up"),
-    "explicit": ("Explicit", "#0072B2", "solid", "circle"),
-    "implicit": ("Implicit", "#B85C00", "longdash", "square"),
+    "qwen2.5-coder-14b": ("Qwen2.5-Coder-14B", "#0072B2", "solid", "circle", "/"),
+    "qwen2.5-coder-32b": ("Qwen2.5-Coder-32B", "#009E73", "solid", "square", "\\"),
+    "qwen3-coder-next": ("Qwen3-Coder-Next", "#D55E00", "solid", "triangle-up", "x"),
+    "gpt-6-luna": ("GPT-6 Luna", "#CC79A7", "solid", "diamond", "."),
+    "claude-sonnet-5-5": ("Claude Sonnet 5.5", "#7851A9", "solid", "x", "+"),
+    "cma-es": ("CMA-ES", "#222222", "dash", "circle", "-"),
+    "de": ("DE", "#606060", "dashdot", "square", "|"),
+    "pso": ("PSO", "#999999", "dot", "diamond", ""),
 }
 _BASELINES = {"cma-es", "de", "pso"}
+_STYLE_ALIASES = {
+    "qwen 14b": "qwen2.5-coder-14b",
+    "qwen2.5-coder-14b-instruct-q4_k_m": "qwen2.5-coder-14b",
+    "qwen 32b": "qwen2.5-coder-32b",
+    "qwen2.5-coder-32b-instruct-q4_k_m": "qwen2.5-coder-32b",
+    "qwen3": "qwen3-coder-next",
+    "gpt-6 luna": "gpt-6-luna",
+    "claude sonnet 5.5": "claude-sonnet-5-5",
+    "cmaes": "cma-es",
+}
 _LEGEND_RANK = {
     "qwen2.5-coder-14b": 10,
     "qwen2.5-coder-32b": 20,
     "qwen3-coder-next": 30,
-    "gpt-6 luna": 40,
     "gpt-6-luna": 40,
     "claude-sonnet-5-5": 50,
     "cma-es": 60,
@@ -103,76 +104,47 @@ def _panel_labels(titles: Sequence[str]) -> list[str]:
 
 
 def _series_key(solver: str) -> str:
-    return (
-        solver.casefold().removeprefix("gwdg.").removeprefix("openai.").removeprefix("anthropic.")
-    )
+    key = solver.partition(" · ")[0].strip().casefold().replace("\\", "/").rsplit("/", 1)[-1]
+    for provider in ("gwdg.", "openai.", "anthropic."):
+        key = key.removeprefix(provider)
+    key = key.removesuffix(".gguf").removesuffix("-instruct-q4_k_m")
+    return _STYLE_ALIASES.get(key, key)
 
 
 def _display_name(solver: str) -> str:
     role, separator, condition = solver.partition(" · ")
-    if separator and role.casefold() == "champion":
-        return condition
-    return model_display_name(solver)
+    key = _series_key(role)
+    if key not in _SERIES_STYLE:
+        raise ValueError(f"No publication style is registered for series {solver!r}")
+    label = _SERIES_STYLE[key][0]
+    return f"{label} · {condition}" if separator else label
 
 
 def _style(solver: str) -> dict[str, str | float]:
-    solver = solver.partition(" · ")[0]
-    key = _series_key(solver).removesuffix("-instruct-q4_k_m.gguf")
-    key = {"claude sonnet 5.5": "claude-sonnet-5-5"}.get(key, key)
-    if key in _SERIES_STYLE:
-        _, color, dash, _ = _SERIES_STYLE[key]
-        return dict(color=color, dash=dash, width=1.8 if key in _BASELINES else 2.4)
-    label_key = next(
-        (key for key, (label, _, _, _) in _SERIES_STYLE.items() if label == solver), None
-    )
-    if label_key is not None:
-        _, color, dash, _ = _SERIES_STYLE[label_key]
-        return dict(color=color, dash=dash, width=2.4)
-    return get_solver_line_style(solver)
+    key = _series_key(solver)
+    if key not in _SERIES_STYLE:
+        raise ValueError(f"No publication style is registered for series {solver!r}")
+    _, color, dash, _, _ = _SERIES_STYLE[key]
+    return dict(color=color, dash=dash, width=1.8 if key in _BASELINES else 2.4)
 
 
 def _legend_rank(solver: str) -> int:
-    solver = solver.partition(" · ")[0]
-    key = _series_key(solver).removesuffix("-instruct-q4_k_m.gguf")
-    key = {"claude sonnet 5.5": "claude-sonnet-5-5"}.get(key, key)
+    key = _series_key(solver)
     return _LEGEND_RANK.get(key, 55)
 
 
 def _marker(solver: str) -> str:
-    key = _series_key(solver).removesuffix("-instruct-q4_k_m.gguf")
-    key = {"claude sonnet 5.5": "claude-sonnet-5-5"}.get(key, key)
-    if key in _SERIES_STYLE:
-        return _SERIES_STYLE[key][3]
-    label_key = next(
-        (key for key, (label, _, _, _) in _SERIES_STYLE.items() if label == solver), None
-    )
-    return _SERIES_STYLE[label_key][3] if label_key else "circle"
+    key = _series_key(solver)
+    if key not in _SERIES_STYLE:
+        raise ValueError(f"No publication style is registered for series {solver!r}")
+    return _SERIES_STYLE[key][3]
 
 
-def _noise_legend_text(
-    noise_levels: Sequence[str],
-    noise_labels: Mapping[str, str],
-    colors: Mapping[str, str],
-    role_samples: Mapping[str, str],
-) -> str:
-    """Build one inline legend row for noise colors and solver line styles."""
-    parts = [
-        f'<span style="color:{colors[level]}">━━━━</span>&nbsp;{noise_labels[level]}'
-        for level in noise_levels
-    ]
-    dash_samples = {
-        "solid": "━━━━",
-        "dash": "╌╌╌╌",
-        "dot": "······",
-        "dashdot": "—·—·",
-        "longdash": "╌╌╌╌╌╌",
-        "longdashdot": "—·—·—",
-    }
-    parts.extend(
-        f'<span style="color:#424242">{dash_samples.get(dash, "━━━━")}</span>&nbsp;{role}'
-        for role, dash in role_samples.items()
-    )
-    return "&nbsp;&nbsp;&nbsp;".join(parts)
+def _bar_pattern(solver: str) -> str:
+    key = _series_key(solver)
+    if key not in _SERIES_STYLE:
+        raise ValueError(f"No publication style is registered for series {solver!r}")
+    return _SERIES_STYLE[key][4]
 
 
 def _figure(
@@ -304,8 +276,9 @@ def _series(
         legendgroup=solver,
         legendrank=_legend_rank(solver),
         showlegend=showlegend,
-        mode="lines",
+        mode="lines+markers",
         line=line,
+        marker=dict(symbol=_marker(solver), size=6, maxdisplayed=8, line=dict(width=0.8)),
         connectgaps=False,
     )
 
@@ -489,6 +462,7 @@ class FigureRenderer:
         aggregates: Mapping[str, Mapping[str, np.ndarray]],
         *,
         budget: int = DEFAULT_BUDGET,
+        y_axis_groups: Mapping[str, str] | None = None,
     ) -> tuple[go.Figure, dict[int, list[float]]]:
         """Draw matched function averages with one set of shared targets and a shared legend."""
         if not panels or any(not group for group in panels.values()):
@@ -497,54 +471,12 @@ class FigureRenderer:
         grid = prepared.grid
         by_panel = dict(aggregates)
 
-        labels = dict.fromkeys(solver for panel in by_panel.values() for solver in panel)
-        conditions = dict.fromkeys(
-            solver.split(" · ", 1)[1] for solver in labels if " · " in solver
-        )
-        palette = ("#0072B2", "#B85C00", "#117733", "#AA4499", "#6A5ACD", "#8C564B")
-        colors = {
-            condition: palette[index % len(palette)] for index, condition in enumerate(conditions)
-        }
-        noise_levels = sorted(
-            (condition for condition in conditions if condition.startswith("σ = ")),
-            key=lambda condition: float(condition.removeprefix("σ = ")),
-        )
-        noise_legend = len(noise_levels) == len(conditions) and bool(noise_levels)
-        noise_labels = {
-            condition: "σ=" + condition.removeprefix("σ = ") for condition in noise_levels
-        }
-        if noise_legend:
-            noise_palette = (0, 0.05, 0.1, 0.2, 1, 2, 10)
-            level_colors = dict(zip(noise_palette, (*palette, "#CC6677"), strict=True))
-            for condition in noise_levels:
-                level = float(condition.removeprefix("σ = "))
-                colors[condition] = level_colors.get(level, colors[condition])
-        styles = {}
-        for solver in labels:
-            role, separator, condition = solver.partition(" · ")
-            key = _series_key(role)
-            if separator and key in {*_BASELINES, "champion"}:
-                dash = _SERIES_STYLE[key][2] if key in _BASELINES else "solid"
-                styles[solver] = dict(
-                    color=colors[condition], dash=dash, width=1.4 if key in _BASELINES else 2.6
-                )
-            else:
-                styles[solver] = _style(solver)
-        width = max(1340 if noise_legend else 620, self.style.panel_width * min(2, len(panels)))
-        role_samples = {
-            solver.partition(" · ")[0]: styles[solver]["dash"]
-            for solver in labels
-            if " · " in solver
-        }
-        legend_labels = (
-            (*noise_labels.values(), *role_samples)
-            if noise_legend
-            else tuple(map(_display_name, labels))
-        )
-        legend_rows = (
-            1
-            if noise_legend
-            else max(1, ceil(sum(40 + len(label) * 8 for label in legend_labels) / (width - 120)))
+        labels = tuple(dict.fromkeys(solver for panel in by_panel.values() for solver in panel))
+        styles = {solver: _style(solver) for solver in labels}
+        width = max(620, self.style.panel_width * min(2, len(panels)))
+        legend_labels = tuple(map(_display_name, labels))
+        legend_rows = max(
+            1, ceil(sum(40 + len(label) * 8 for label in legend_labels) / (width - 120))
         )
         figure, columns = _figure(
             tuple(by_panel),
@@ -552,9 +484,7 @@ class FigureRenderer:
             budget=budget,
             convergence=False,
             legend_rows=legend_rows,
-            legend_font_size=12 if noise_legend else None,
-            minimum_width=1340 if noise_legend else 620,
-            show_legend=not noise_legend,
+            minimum_width=620,
             style=self.style,
         )
         seen = set()
@@ -567,27 +497,62 @@ class FigureRenderer:
                         grid,
                         values,
                         styles[solver],
-                        not noise_legend and solver not in seen,
+                        solver not in seen,
                     ),
                     row=row + 1,
                     col=col + 1,
                 )
                 seen.add(solver)
-        if noise_legend:
-            plot_height = figure.layout.height - figure.layout.margin.t - figure.layout.margin.b
-            figure.add_annotation(
-                text=_noise_legend_text(noise_levels, noise_labels, colors, role_samples),
-                xref="paper",
-                yref="paper",
-                x=0.5,
-                y=-self.style.legend_offset / plot_height,
-                xanchor="center",
-                yanchor="top",
-                showarrow=False,
-                font=dict(family=FONT_FAMILY, size=12, color=self.style.text_color),
-                bgcolor="rgba(255,255,255,0)",
-                borderwidth=0,
-                borderpad=6,
+        if y_axis_groups is not None:
+            if set(y_axis_groups) != set(by_panel):
+                raise ValueError("Every compact ECDF panel must have one y-axis group.")
+            grouped_maxima: dict[str, float] = {}
+            grouped_counts: dict[str, int] = {}
+            for title, curves in by_panel.items():
+                group = y_axis_groups[title]
+                grouped_counts[group] = grouped_counts.get(group, 0) + 1
+                for values in curves.values():
+                    finite = np.asarray(values, dtype=float)
+                    finite = finite[np.isfinite(finite)]
+                    if finite.size:
+                        grouped_maxima[group] = max(
+                            grouped_maxima.get(group, 0.0), float(finite.max())
+                        )
+            if any(count != 3 for count in grouped_counts.values()):
+                raise ValueError(
+                    "Dimension-wise high-noise scaling requires three panels per group."
+                )
+            scales = {}
+            for group, maximum in grouped_maxima.items():
+                if maximum > 1:
+                    raise ValueError(f"ECDF attainment for {group} exceeds 100%: {maximum}.")
+                tick = 0.05 if maximum <= 0.25 else 0.10
+                upper = np.ceil(maximum / tick - 1e-12) * tick
+                if upper <= maximum + 1e-12:
+                    upper += tick
+                upper = min(1.0, round(float(upper), 12))
+                scales[group] = {"range": [0.0, upper], "tick": tick}
+            for index, title in enumerate(by_panel):
+                row, col = divmod(index, columns)
+                scale = scales[y_axis_groups[title]]
+                figure.update_yaxes(
+                    range=scale["range"],
+                    dtick=scale["tick"],
+                    tickformat=".0%",
+                    showticklabels=True,
+                    row=row + 1,
+                    col=col + 1,
+                )
+            figure.update_layout(
+                meta={
+                    "dimension_y_scales": {
+                        group: {
+                            "range_percent": [0, round(scale["range"][1] * 100)],
+                            "tick_percent": round(scale["tick"] * 100),
+                        }
+                        for group, scale in scales.items()
+                    }
+                }
             )
         return figure, target_arrays
 
@@ -712,9 +677,9 @@ class FigureRenderer:
                     legendgroup=solver,
                     legendrank=_legend_rank(solver),
                     marker_color=_style(solver)["color"],
-                    marker_pattern_shape={"cmaes": "/", "de": "\\", "pso": "x"}.get(
-                        _series_key(solver), ""
-                    ),
+                    marker_pattern_shape=_bar_pattern(solver),
+                    marker_pattern_size=12,
+                    marker_pattern_solidity=0.2,
                     orientation="h",
                 )
             )

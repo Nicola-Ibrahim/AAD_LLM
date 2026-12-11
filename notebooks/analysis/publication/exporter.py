@@ -232,8 +232,15 @@ class PublicationExporter:
         aggregates = analysis.aggregate_panels(panel_inputs, prepared)
         PublicationExporter._validate_aggregates(panel_inputs, aggregates, prepared)
         if figure_spec.kind == "aggregate_ecdf":
+            y_axis_groups = None
+            if figure_spec.filename == "08_high_noise_comparison.png":
+                y_axis_groups = {title: title.split(" · ", 1)[0] for title in panel_inputs}
             figure, _ = renderer.build_compact_ecdf(
-                panel_inputs, prepared, aggregates, budget=DEFAULT_BUDGET
+                panel_inputs,
+                prepared,
+                aggregates,
+                budget=DEFAULT_BUDGET,
+                y_axis_groups=y_axis_groups,
             )
             return figure, {}
         if figure_spec.kind == "noise_final":
@@ -321,6 +328,7 @@ class PublicationExporter:
             "target_sources_by_function": json.dumps(target_sources, default=str, sort_keys=True),
             "evaluation_budget": DEFAULT_BUDGET,
             "target_rule": TARGET_RULE + " Aggregate ECDFs weight functions equally.",
+            "axis_scaling": "",
             "sources": json.dumps(sources, default=str, sort_keys=True),
         }
 
@@ -834,6 +842,10 @@ class PublicationExporter:
                     target_ids,
                     target_sources,
                 )
+                if plot.layout.meta and plot.layout.meta.get("dimension_y_scales"):
+                    details["axis_scaling"] = json.dumps(
+                        plot.layout.meta["dimension_y_scales"], sort_keys=True
+                    )
                 destination = stage / figure_spec.filename
                 try:
                     self._write_png(plot, destination)
