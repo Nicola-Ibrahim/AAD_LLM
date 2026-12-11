@@ -368,7 +368,7 @@ def _high_noise_profiles(index: dict, models: tuple[str, ...]) -> PublicationFig
         "high_noise_profiles",
         "Rosenbrock convergence for Luna, eligible Claude champions, and classical references.",
         tuple(panels),
-        columns=2,
+        columns=3,
     )
 
 
@@ -413,7 +413,7 @@ class PublicationPlanner:
             self.index, (QWEN3,), 10, 0.2, full_functions, candidates=EXTENDED_PROBLEMS
         )
         full_panel = _panel(
-            f"Qwen3-Coder-Next · Complete {len(full_functions)}-function BBOB suite · D=10 · σ=0.2",
+            f"Complete BBOB suite ({len(full_functions)} functions)",
             full_functions,
             full_series,
         )

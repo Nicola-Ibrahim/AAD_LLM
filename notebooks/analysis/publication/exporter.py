@@ -154,7 +154,9 @@ class PublicationExporter:
         path.write_bytes(b"".join(chunks))
         return path
 
-    def _validate_successful_paths(self, rows: list[dict]) -> None:
+    def _validate_successful_paths(
+        self, rows: list[dict], *, staged_directory: Path | None = None
+    ) -> None:
         successful = [row for row in rows if row["status"] == "exported"]
         paths = [(self.root / row["path"]).resolve() for row in successful]
         if len(paths) != len(set(paths)):
@@ -165,6 +167,9 @@ class PublicationExporter:
                 or path.suffix.lower() != ".png"
                 or path.name != row["filename"]
                 or not path.is_file()
+                and not (
+                    staged_directory is not None and (staged_directory / row["filename"]).is_file()
+                )
             ):
                 raise ValueError(f"A successful manifest entry does not map to its PNG: {row}")
 
@@ -254,11 +259,16 @@ class PublicationExporter:
             )
             return figure, {}
         if figure_spec.kind in {"convergence_profiles", "high_noise_profiles"}:
+            is_landscape_profiles = figure_spec.filename == "03_landscape_convergence.png"
+            is_rosenbrock_profiles = figure_spec.filename == "04_high_noise_rosenbrock.png"
             figure, _, _ = renderer.build_profiles(
                 all_panels,
                 prepared,
                 budget=DEFAULT_BUDGET,
                 columns=figure_spec.columns,
+                center_last=is_landscape_profiles,
+                panel_width=300 if is_rosenbrock_profiles else None,
+                panel_height=450 if is_rosenbrock_profiles else None,
             )
             return figure, {}
         if figure_spec.kind == "family_bars":
@@ -834,13 +844,13 @@ class PublicationExporter:
                 details.update(
                     status="exported",
                     reason="",
-                    path=str(destination.relative_to(self.root)),
+                    path=str((self.output / figure_spec.filename).relative_to(self.root)),
                 )
                 analysis_rows.append(details)
 
             if len(analysis_rows) != 8:
                 raise ValueError(f"Expected eight figure rows; generated {len(analysis_rows)}.")
-            self._validate_successful_paths(analysis_rows)
+            self._validate_successful_paths(analysis_rows, staged_directory=stage)
             self._write_prompt_environment_statistics(data, discovery, analysis, stage)
             condition_target_sets = self._write_condition_statistics(
                 data, discovery, analysis, stage
@@ -864,6 +874,46 @@ class PublicationExporter:
                         else "figure comparison",
                         "target_rule": TARGET_RULE,
                     }
+            prompt_statistics = stage / "prompt_environment_statistics.csv"
+            with prompt_statistics.open(encoding="utf-8", newline="") as stream:
+                for row in csv.DictReader(stream):
+                    arrays = json.loads(row["targets_by_function"])
+                    ids = json.loads(row["target_set_ids"])
+                    sources = json.loads(row["target_sources_by_function"])
+                    if not set(arrays).issubset(ids):
+                        raise ValueError("Prompt statistics target arrays lack target IDs.")
+                    for function, targets in arrays.items():
+                        target_id = ids[function]
+                        entry = {
+                            "function_id": int(function),
+                            "targets": targets,
+                            "sources": sources[function],
+                            "scope": f"prompt/environment comparison: {row['comparison']}",
+                            "target_rule": TARGET_RULE,
+                        }
+                        existing = figure_target_sets.get(target_id)
+                        if existing is not None and any(
+                            existing[key] != entry[key]
+                            for key in ("function_id", "targets", "sources", "target_rule")
+                        ):
+                            raise ValueError(f"Conflicting target-set metadata for {target_id}.")
+                        if existing is None:
+                            figure_target_sets[target_id] = entry
+            with prompt_statistics.open(encoding="utf-8", newline="") as stream:
+                for row in csv.DictReader(stream):
+                    arrays = json.loads(row["targets_by_function"])
+                    ids = json.loads(row["target_set_ids"])
+                    for function, target_id in ids.items():
+                        registered = figure_target_sets.get(target_id)
+                        if (
+                            registered is None
+                            or registered["function_id"] != int(function)
+                            or function in arrays
+                            and registered["targets"] != arrays[function]
+                        ):
+                            raise ValueError(
+                                f"Prompt target {target_id} does not resolve to its exact array."
+                            )
             self.export_curves(
                 manifest_path,
                 stage / "figure_curves.json.gz",
@@ -985,7 +1035,17 @@ class PublicationExporter:
                 for row in csv.DictReader(stream):
                     if row["status"] == "exported":
                         image = (root / row["path"]).resolve()
-                        if not image.is_relative_to(manifest.parent) or not image.is_file():
+                        if not image.is_file() and manifest.parent.name.startswith(
+                            ".publication-stage-"
+                        ):
+                            staged_image = manifest.parent / row["filename"]
+                            if staged_image.is_file():
+                                image = staged_image.resolve()
+                        valid_location = image.is_relative_to(self.output) or (
+                            manifest.parent.name.startswith(".publication-stage-")
+                            and image.is_relative_to(manifest.parent)
+                        )
+                        if not valid_location or not image.is_file():
                             raise ValueError(
                                 f"Figure listed in manifest is missing or misplaced: {image}"
                             )
@@ -1124,8 +1184,15 @@ class PublicationExporter:
                 }
             )
 
+        stable_manifest = manifest
+        if (
+            manifest.name == "figure_manifest.csv"
+            and manifest.parent.parent == self.output
+            and manifest.parent.name.startswith(".publication-stage-")
+        ):
+            stable_manifest = self.output / manifest.name
         payload = {
-            "manifest": str(manifest.relative_to(root)),
+            "manifest": str(stable_manifest.relative_to(root)),
             "experimental_condition_statistics": {
                 "path": "experimental_condition_statistics.csv",
                 "target_scope": "condition-local adaptive target arrays",

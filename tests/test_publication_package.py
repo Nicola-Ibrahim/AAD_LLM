@@ -12,7 +12,7 @@ from notebooks.analysis.publication.analysis import PublicationAnalysis, Publica
 from notebooks.analysis.publication.data import Discovery, PublicationData
 from notebooks.analysis.publication.exporter import PublicationExporter
 from notebooks.analysis.publication.plan import PublicationPlanner
-from notebooks.analysis.publication.render import FigureRenderer, PublicationStyle
+from notebooks.analysis.publication.render import FigureRenderer, PublicationStyle, _style
 
 from benchmark.domain.vos import RunTrace
 
@@ -122,6 +122,64 @@ def test_renderer_uses_prepared_curves_without_calculating_them() -> None:
         budget=100,
     )
     assert len(compact_figure.data) == 1
+
+
+def test_five_panel_layout_centers_the_complete_final_subplot() -> None:
+    analysis = PublicationAnalysis(budget=100)
+    runs = [RunTrace(evaluations=np.array([1, 10]), raw_objectives=np.array([2.0, 0.5]))]
+    panels = [
+        PublicationPanel(problem, f"f{problem}", {"Solver": runs}) for problem in (1, 8, 11, 15, 21)
+    ]
+    prepared = analysis.prepare(panels, {problem: [1.0] for problem in (1, 8, 11, 15, 21)})
+    figure, _, _ = FigureRenderer().build_profiles(panels, prepared, budget=100, center_last=True)
+
+    final_domain = figure.layout.xaxis5.domain
+    assert sum(final_domain) / 2 == pytest.approx(0.5)
+    final_title = next(
+        annotation for annotation in figure.layout.annotations if "f21" in annotation.text
+    )
+    assert final_title.x == pytest.approx(0.5)
+
+
+def test_condition_sweep_draws_gapped_observations_without_connecting_missing_levels() -> None:
+    figure = FigureRenderer().build_condition_sweep(
+        {
+            "Shared functions": {
+                "GPT-6 Luna · σ=1": np.array([0.0, 0.2, 0.4]),
+                "GPT-6 Luna · σ=10": np.array([0.0, 0.2, 0.8]),
+            }
+        },
+        x_prefix="σ",
+        x_title="Noise coefficient σ",
+        categories=(1, 2, 10),
+        columns=1,
+    )
+
+    trace = figure.data[0]
+    assert trace.mode == "lines+markers"
+    assert trace.connectgaps is False
+    assert list(trace.y) == [0.4, None, 0.8]
+
+
+def test_model_and_reference_colors_are_stable_and_distinct() -> None:
+    model_names = (
+        "qwen2.5-coder-14b-instruct-q4_k_m.gguf",
+        "qwen2.5-coder-32b-instruct-q4_k_m.gguf",
+        "gwdg.qwen3-coder-next",
+        "openai.gpt-6-luna",
+        "GPT-6 Luna · σ=2",
+        "anthropic.claude-sonnet-5-5",
+        "Claude Sonnet 5.5",
+        "CMA-ES",
+        "DE",
+        "PSO",
+    )
+    colors = [_style(name)["color"] for name in model_names]
+
+    assert colors[3] == colors[4] == "#CC6677"
+    assert colors[5] == colors[6] == "#B85C00"
+    distinct_series = (colors[0], colors[1], colors[2], colors[3], colors[5], *colors[7:])
+    assert len(set(distinct_series)) == 8
 
 
 def test_compact_aggregation_merges_distinct_series_for_the_same_function() -> None:

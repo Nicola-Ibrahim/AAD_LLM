@@ -59,14 +59,14 @@ _STYLE = PublicationStyle()
 # Canonical display name, color, and dash. Keep these fixed across comparisons.
 _SERIES_STYLE = {
     "cma-es": ("CMA-ES", "#444444", "dash", "circle"),
-    "de": ("DE", "#777777", "dot", "square"),
-    "pso": ("PSO", "#222222", "dashdot", "diamond"),
+    "de": ("DE", "#44AA99", "dot", "square"),
+    "pso": ("PSO", "#999933", "dashdot", "diamond"),
     "qwen2.5-coder-14b": ("Qwen 14B", "#AA4499", "longdashdot", "circle"),
     "qwen2.5-coder-32b": ("Qwen 32B", "#117733", "longdash", "square"),
     "qwen3-coder-next": ("Qwen3", "#0072B2", "solid", "diamond"),
-    "gpt-6 luna": ("Luna", "#B85C00", "longdashdot", "triangle-up"),
-    "gpt-6-luna": ("Luna", "#B85C00", "longdashdot", "triangle-up"),
-    "claude-sonnet-5-5": ("Claude Sonnet 5.5", "#CC6677", "dashdot", "hexagon"),
+    "gpt-6 luna": ("Luna", "#CC6677", "longdashdot", "triangle-up"),
+    "gpt-6-luna": ("Luna", "#CC6677", "longdashdot", "triangle-up"),
+    "claude-sonnet-5-5": ("Claude Sonnet 5.5", "#B85C00", "dashdot", "hexagon"),
     "baseline": ("Baseline", "#0072B2", "solid", "circle"),
     "thinking": ("Thinking", "#AA4499", "dash", "square"),
     "vectorization": ("Vectorization", "#117733", "longdash", "diamond"),
@@ -95,6 +95,8 @@ _SHORT_FAMILIES = {
 
 
 def _panel_labels(titles: Sequence[str]) -> list[str]:
+    if len(titles) == 1:
+        return list(titles)
     return [
         f"({chr(ord('a') + index)}) {title}" if title else "" for index, title in enumerate(titles)
     ]
@@ -114,6 +116,7 @@ def _display_name(solver: str) -> str:
 
 
 def _style(solver: str) -> dict[str, str | float]:
+    solver = solver.partition(" · ")[0]
     key = _series_key(solver).removesuffix("-instruct-q4_k_m.gguf")
     key = {"claude sonnet 5.5": "claude-sonnet-5-5"}.get(key, key)
     if key in _SERIES_STYLE:
@@ -182,40 +185,48 @@ def _figure(
     legend_font_size: int | None = None,
     minimum_width: int = 620,
     show_legend: bool = True,
+    center_last: bool = False,
+    panel_width: int | None = None,
+    panel_height: int | None = None,
     style: PublicationStyle = _STYLE,
 ) -> tuple[go.Figure, int]:
     if not titles or columns < 1 or budget < 2:
         raise ValueError("A publication figure requires panels, columns, and a budget above one")
     columns = min(columns, len(titles))
+    centered_layout = (
+        center_last and columns == 2 and len(titles) > columns and len(titles) % columns == 1
+    )
     rows = ceil(len(titles) / columns)
-    specs = [
-        [{} if row * columns + col < len(titles) else None for col in range(columns)]
-        for row in range(rows)
-    ]
+    grid_columns = columns * 2 if centered_layout else columns
+    if centered_layout:
+        specs = []
+        for row in range(rows):
+            if row == rows - 1:
+                specs.append([None, {"colspan": 2}, None, None])
+            else:
+                specs.append([{"colspan": 2}, None, {"colspan": 2}, None])
+    else:
+        specs = [
+            [{} if row * columns + col < len(titles) else None for col in range(columns)]
+            for row in range(rows)
+        ]
     figure = make_subplots(
         rows=rows,
-        cols=columns,
+        cols=grid_columns,
         specs=specs,
         subplot_titles=_panel_labels(titles),
         vertical_spacing=style.row_title_space / rows if rows > 1 else 0,
         horizontal_spacing=style.horizontal_spacing,
     )
-    if len(titles) % columns and columns == 2:
-        last_axis = f"xaxis{len(titles)}"
-        axis = getattr(figure.layout, last_axis)
-        left, right = axis.domain
-        shift = 0.5 - (left + right) / 2
-        setattr(figure.layout, last_axis, dict(domain=(left + shift, right + shift)))
-
     top = style.top_margin if any(titles) else style.untitled_top_margin
     extra_legend_height = 23 * (legend_rows - 1)
     bottom = style.bottom_margin + extra_legend_height
-    height = style.panel_height * rows + 105 + extra_legend_height
+    height = (panel_height or style.panel_height) * rows + 105 + extra_legend_height
     plot_height = height - top - bottom
     figure.update_layout(
         template="plotly_white",
         font=dict(family=FONT_FAMILY, size=style.font_size, color=style.text_color),
-        width=max(minimum_width, style.panel_width * columns),
+        width=max(minimum_width, (panel_width or style.panel_width) * columns),
         height=height,
         showlegend=show_legend,
         legend=dict(
@@ -360,14 +371,31 @@ class FigureRenderer:
         budget: int = DEFAULT_BUDGET,
         columns: int = 2,
         targets: Mapping[int, Sequence[float]] | None = None,
+        center_last: bool = False,
+        panel_width: int | None = None,
+        panel_height: int | None = None,
     ) -> tuple[go.Figure, go.Figure, dict[int, list[float]]]:
         """Build convergence and ECDF figures from the same selected observations."""
         titles = [panel.title for panel in panels]
         convergence, columns = _figure(
-            titles, columns=columns, budget=budget, convergence=True, style=self.style
+            titles,
+            columns=columns,
+            budget=budget,
+            convergence=True,
+            center_last=center_last,
+            panel_width=panel_width,
+            panel_height=panel_height,
+            style=self.style,
         )
         ecdf, _ = _figure(
-            titles, columns=columns, budget=budget, convergence=False, style=self.style
+            titles,
+            columns=columns,
+            budget=budget,
+            convergence=False,
+            center_last=center_last,
+            panel_width=panel_width,
+            panel_height=panel_height,
+            style=self.style,
         )
         target_arrays = prepared.targets
         grid = prepared.grid
@@ -375,7 +403,12 @@ class FigureRenderer:
         first_axis = {}
         positions = []
         for index, panel in enumerate(panels):
-            row, col = divmod(index, columns)
+            if center_last and len(panels) > columns and len(panels) % columns == 1:
+                is_final_panel = index == len(panels) - 1
+                row = ceil(len(panels) / columns) - 1 if is_final_panel else index // columns
+                col = 1 if is_final_panel else (index % columns) * 2
+            else:
+                row, col = divmod(index, columns)
             position = dict(row=row + 1, col=col + 1)
             axis = first_axis.setdefault(panel.problem_id, "y" if index == 0 else f"y{index + 1}")
             current_axis = "y" if index == 0 else f"y{index + 1}"
@@ -433,7 +466,7 @@ class FigureRenderer:
         titles = (
             [f"{_SHORT_FAMILIES.get(name, name)} ({len(ids)})" for name, ids in groups.items()]
             if len(groups) > 1
-            else [""]
+            else [f"Complete BBOB suite ({len(panels)} functions)"]
         )
         figure, columns = _figure(
             titles, columns=2, budget=budget, convergence=False, style=self.style
@@ -610,13 +643,14 @@ class FigureRenderer:
                     go.Scatter(
                         x=category_labels,
                         y=[observed.get(category) for category in category_labels],
-                        mode="markers",
+                        mode="lines+markers",
                         name=name,
                         legendgroup=solver,
                         legendrank=_legend_rank(solver),
                         showlegend=solver not in seen,
                         line=_style(solver),
                         marker=dict(size=9, symbol=_marker(solver)),
+                        connectgaps=False,
                     ),
                     row=row + 1,
                     col=col + 1,
@@ -668,7 +702,7 @@ class FigureRenderer:
         solvers = tuple(dict.fromkeys(solver for curves in families.values() for solver in curves))
         solvers = tuple(sorted(solvers, key=_legend_rank))
         figure = go.Figure()
-        for solver in solvers:
+        for solver in reversed(solvers):
             available = [family for family, curves in families.items() if solver in curves]
             figure.add_trace(
                 go.Bar(
