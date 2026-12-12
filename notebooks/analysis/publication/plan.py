@@ -35,6 +35,26 @@ FAMILIES = (
     ("Multimodal with weak global structure", tuple(range(20, 25))),
 )
 REFERENCES = ("cmaes", "de", "pso")
+FUNCTION_TITLE_CATEGORIES = {
+    1: "Separable",
+    8: "Low/moderate conditioning",
+    11: "Ill-conditioned, unimodal",
+    15: "Multimodal, adequate global structure",
+    21: "Multimodal, weak global structure",
+}
+
+
+def _function_title(problem_id: int, detail: str = "") -> str:
+    function = BBOBFunction.from_id(problem_id)
+    function_name = function.function_name if function else f"Function {problem_id}"
+    if problem_id == 15:
+        function_name = "Rastrigin"
+    name = f"{function_name} (f{problem_id})"
+    category = FUNCTION_TITLE_CATEGORIES.get(
+        problem_id, function.hardness_group if function else "Unknown"
+    )
+    title = f"{name} · {detail}" if detail else name
+    return f'{title}<br><span style="font-size: 11px">({category})</span>'
 
 
 @dataclass(frozen=True, slots=True)
@@ -358,10 +378,9 @@ def _convergence_figure(index: dict, models: tuple[str, ...]) -> PublicationFigu
         refs = _reference_functions(index, 10, 0.2, candidates=(problem,))
         series = _series_for(index, available, 10, 0.2, (problem,)) if refs else ()
         if series:
-            function_name = BBOBFunction.get_name(problem).split(" (f", 1)[0]
             panels.append(
                 _panel(
-                    f"f{problem} — {function_name}",
+                    _function_title(problem),
                     (problem,),
                     series,
                     strict_timeout=False,
@@ -391,7 +410,7 @@ def _high_noise_profiles(index: dict, models: tuple[str, ...]) -> PublicationFig
         series = _series_for(index, available, dimension, noise, functions)
         panels.append(
             _panel(
-                f"Rosenbrock (f8) · σ={noise:g}",
+                _function_title(8, f"σ={noise:g}"),
                 functions,
                 series,
                 strict_timeout=True,
