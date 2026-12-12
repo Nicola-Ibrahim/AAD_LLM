@@ -83,112 +83,113 @@ configurations; the API names follow the experimental records.
     \end{tabularx}
 \end{table}
 
-The synthesis procedure follows Section~\ref{sec:prompt_design}. Two
-information modes, Implicit and Explicit, are combined with four prompt
-scaffolds: Baseline, Thinking, Vectorization, and Guided. The Explicit mode
-describes the deterministic or stochastic environment as appropriate, whereas
-the Implicit mode uses the same initial task description in both environments.
-Neither provides the numerical noise coefficient. Subsequent feedback may
-nevertheless reveal stochasticity.
+The synthesis procedure follows Section~\ref{sec:prompt_design}.
+Two information modes, Implicit and Explicit, are combined with
+four prompt scaffolds: Baseline, Thinking, Vectorization, and
+Guided. The Explicit mode identifies the evaluation environment
+in the initial task description, whereas the Implicit mode omits
+this information. During synthesis, feedback on noisy evaluations
+explicitly identifies the objective as stochastic in both modes.
+Neither mode discloses the numerical noise coefficient.
 
-The three Qwen models share the main experimental configuration. For Luna and
-Claude, the lower-noise investigations use Baseline and Vectorization, while
-the higher-noise experiments use Baseline only.
-Table~\ref{tab:experiment_coverage} reports the conditions represented by
-selected champions.
+Synthesis uses BBOB instance~1 with seed~43, keeping the function,
+dimension, noise coefficient, and prompt configuration fixed within
+each run. Each run is limited to ten generations, with a configured
+budget of $B_{\mathrm{synth}}=100{,}000$ objective evaluations per
+candidate.
+
+For each condition, the champion is the successfully evaluated
+candidate with the smallest clean optimality gap at its returned
+point. The number of eligible candidates may vary due to execution
+failures. Champion selection is based exclusively on synthesis
+results, without using independent benchmark outcomes.
+
+The experimental configurations differ across language models
+in the selected benchmark functions, dimensions, noise
+coefficients, information modes, and prompt scaffolds.
+Table~\ref{tab:experiment_coverage} summarizes the experimental
+conditions and the number of selected champions.
+
+The common benchmark set is denoted by
+$\mathcal{F}_{\mathrm{core}}=\{f_1,f_8,f_{11},f_{15},f_{21}\}$.
 
 \begin{table}[htbp]
     \centering
-    \caption{Experimental configurations and coverage by model.}
+    \caption{Experimental configurations and synthesis coverage.}
     \label{tab:experiment_coverage}
     \small
-    \setlength{\tabcolsep}{4pt}
-    \begin{tabularx}{\textwidth}{
-        >{\raggedright\arraybackslash}p{0.25\textwidth}
-        >{\raggedright\arraybackslash}X
-        >{\raggedright\arraybackslash}p{0.17\textwidth} r}
-        \hline
-        Investigation & Configuration & Scaffolds & Conditions \\
-        \hline
-        Three Qwen models &
-        Five selected functions; $D\in\{2,10,50\}$;
-        $\sigma\in\{0,0.05,0.1,0.2\}$ & All four & 480 per model \\
-        Qwen3-Coder-Next (extended) &
-        All 24 functions; $D=10$, $\sigma=0.2$ & Baseline & 48 \\
-        GPT-6 Luna &
-        Five selected functions; $D\in\{10,50\}$;
-        $\sigma\in\{0,0.2\}$ & Baseline, Vectorization & 80 \\
-        GPT-6 Luna (higher noise) &
-        Five selected functions; $D\in\{10,50\}$;
-        $\sigma\in\{1,2,10\}$ & Baseline & 60 \\
-        GPT-6 Luna (additional) &
-        $f_{10}$; $D=10$, $\sigma=0.2$ & Baseline & 1 \\
-        Claude Sonnet 5.5 &
-        Selected combinations of the five functions; $D\in\{10,50\}$;
-        $\sigma\in\{0,0.2\}$ & Baseline, Vectorization & 45 \\
-        Claude Sonnet 5.5 (higher noise) &
-        Five selected functions; $D\in\{10,50\}$;
-        $\sigma\in\{1,2,10\}$ & Baseline & 60 \\
-        \hline
-    \end{tabularx}
-    \vspace{4pt}
-
-    \parbox{\textwidth}{\footnotesize
-        Both information modes are considered, except for the additional
-        GPT-6 Luna condition on $f_{10}$, which uses the Explicit mode.
-        The extended Qwen3-Coder-Next investigation includes ten conditions
-        shared with the main configuration. Counts describe selected-champion
-        conditions before benchmark trace validation.
-    }
-\end{table}
-
-Synthesis uses BBOB instance~1 with seed~43, keeping the function, dimension,
-noise coefficient, and prompt configuration fixed within each run. Each run is
-limited to ten generations, with a configured budget of
-$B_{\mathrm{synth}}=100{,}000$ objective evaluations per candidate. The actual
-evaluation count is recorded, although this budget is not strictly enforced
-during synthesis (Section~\ref{subsec:candidate_validation_execution}).
-
-For each condition, the champion is the successfully evaluated candidate
-with the smallest clean optimality gap at its returned point. Selection
-considers eligible candidates from all corresponding synthesis runs and uses
-no independent benchmark results. Since the number of runs varies, synthesis
-effort is not uniform across conditions.
-
-Table~\ref{tab:experiment_counts} summarizes the synthesis and benchmark
-records. The analysis comprises 1,722 eligible champion conditions and 34,440
-benchmark trials for generated optimizers, together with 327 classical
-reference conditions and 6,540 reference trials.
-
-\begin{table}[htbp]
-    \centering
-    \caption{Summary of algorithm synthesis and independent benchmarking.}
-    \label{tab:experiment_counts}
-    \small
+    \renewcommand{\arraystretch}{1.2}
     \setlength{\tabcolsep}{3pt}
-    \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X r r r r r}
-        \hline
-        Model & Runs & Candidates & Selected & Eligible & Trials \\
-        \hline
-        Qwen2.5-Coder-14B & 480 & 4,800 & 480 & 480 & 9,600 \\
-        Qwen2.5-Coder-32B & 480 & 4,800 & 480 & 479 & 9,580 \\
-        Qwen3-Coder-Next  & 523 & 5,230 & 518 & 518 & 10,360 \\
-        GPT-6 Luna        & 191 & 1,598 & 141 & 140 & 2,800 \\
-        Claude Sonnet 5.5 & 420 & 1,488 & 105 & 105 & 2,100 \\
-        \hline
-        Total & 2,094 & 17,916 & 1,724 & 1,722 & 34,440 \\
-        \hline
+
+    \begin{tabularx}{\textwidth}{
+        @{}
+        >{\raggedright\arraybackslash}X
+        l c c c c r r
+        @{}
+    }
+        \toprule
+        Model & Functions & \(D\) & \(\sigma\)
+        & Mode & Scaffold & Configs. & Selected \\
+        \midrule
+
+        Qwen2.5-Coder-14B
+        & Core & \(2,10,50\) & \(0,0.05,0.1,0.2\)
+        & \(E,I\) & \(B,T,V,G\) & 480 & 480 \\
+
+        Qwen2.5-Coder-32B
+        & Core & \(2,10,50\) & \(0,0.05,0.1,0.2\)
+        & \(E,I\) & \(B,T,V,G\) & 480 & 480 \\
+
+        Qwen3-Coder-Next
+        & Core & \(2,10,50\) & \(0,0.05,0.1,0.2\)
+        & \(E,I\) & \(B,T,V,G\) & 480 & 480 \\
+
+        & Extra & \(10\) & \(0.2\)
+        & \(E,I\) & \(B\) & 38 & 38 \\
+
+        \midrule
+
+        GPT-6 Luna
+        & Core & \(10,50\) & \(0,0.2\)
+        & \(E,I\) & \(B,V\) & 80 & 80 \\
+
+        & Core & \(10,50\) & \(1,2,10\)
+        & \(E,I\) & \(B\) & 60 & 60 \\
+
+        \midrule
+
+        Claude Sonnet 5.5
+        & Core & \(10,50\) & \(0,0.2\)
+        & \(E,I\) & \(B,V\) & 80 & 45 \\
+
+        & Core & \(10,50\) & \(1,2,10\)
+        & \(E,I\) & \(B\) & 60 & 60 \\
+
+        \midrule
+        \textbf{Total} & & & & & &
+        \textbf{1,758} & \textbf{1,723} \\
+        \bottomrule
     \end{tabularx}
-    \vspace{4pt}
+
+    \vspace{5pt}
 
     \parbox{\textwidth}{\footnotesize
-        Run counts cover the five model identifiers contributing recorded
-        candidates. Records under other identifiers with no recorded
-        candidates are excluded. Selected and eligible denote champion
-        counts before and after benchmark trace validation. Trial counts
-        exclude classical references.
+        \raggedright
+        Core denotes \(\mathcal{F}_{\mathrm{core}}\),
+        and Extra denotes the remaining 19 BBOB functions.
+        Modes: Explicit (E), Implicit (I).
+        Scaffolds: Baseline (B), Thinking (T),
+        Vectorization (V), Guided (G).
+        Configs.\ denotes the number of unique experimental
+        configurations, and Selected denotes the number of
+        conditions for which a champion was obtained.
     }
 \end{table}
+
+Of the 1,724 selected champions, 1,722 are included in the
+independent benchmark, contributing 34,440 trials.
+The classical reference optimizers contribute a further
+6,540 trials across 327 conditions.
 
 \FloatBarrier
 
@@ -204,35 +205,34 @@ $r\in\{1,\ldots,20\}$, the instance identifier and corresponding seed are
     i_r=r+1,\qquad s_r=42+i_r.
     \label{eq:experiment_instance_seed_schedule}
 \end{equation}
-This gives instances 2--21 and seeds 44--63. The generated optimizers and
-classical references use the same instance--seed schedule within each
-reported comparison. Matching seeds controls the trial configuration but
-does not imply identical random-number consumption by different algorithms.
-Each clean gap is measured relative to the known optimum of its own instance.
+The generated optimizers and classical references are evaluated
+on BBOB instances~2--21 using seeds~44--63, following the same
+instance--seed schedule. Each clean optimality gap is measured
+relative to the known optimum of the corresponding problem instance.
+The benchmark enforces a fixed budget of
+$B_{\mathrm{eval}}=100{,}000$ objective evaluations per trial.
 
 The benchmark uses a fixed evaluation budget
 \begin{equation}
     B_{\mathrm{eval}}=100{,}000,
     \label{eq:experiment_benchmark_budget}
 \end{equation}
-for $D=2$, $10$, and $50$. Objective-evaluation counts provide a common
-measure of search effort \cite{Hansen2016Procedure,Beiranvand2017}.
-Repeated evaluations at the same point and initial population evaluations
-count toward the budget. The benchmark wrapper prevents further actual
-objective evaluations once the allowance is exhausted; subsequent
-requests receive the last observed value. A program may terminate before
-reaching the limit. The separate clean assessment of its returned point
-is outside the search budget and is not included in the convergence or
-ECDF calculations.
+The same evaluation budget is used for $D \in \{2,10,50\}$.
+Objective-evaluation counts provide a common measure of search
+effort \cite{Hansen2016Procedure,Beiranvand2017}.
+All objective evaluations, including repeated evaluations and
+population initialization, count toward the budget. The benchmark
+wrapper prevents further objective evaluations once the budget
+is exhausted, although optimizers may terminate earlier.
 
-Table~\ref{tab:reference_optimizers} lists the documented implementations and
-settings of the classical references. Their identities and evaluation budgets
-are recorded, although exact package versions and settings cannot be
-independently established for every historical run.
+CMA-ES, DE, and PSO serve as classical reference optimizers
+for assessing the performance of the generated algorithms.
+Their implementations and documented parameter settings are
+summarized in Table~\ref{tab:reference_optimizers}.
 
 \begin{table}[htbp]
     \centering
-    \caption{Documented reference optimizer settings.}
+    \caption{Implementations and parameter settings of the reference optimizers.}
     \label{tab:reference_optimizers}
     \small
     \setlength{\tabcolsep}{4pt}
@@ -253,10 +253,6 @@ independently established for every historical run.
     \end{tabularx}
 \end{table}
 
-For DE, the initial population is evaluated in addition to the configured
-iterations. The benchmark wrapper therefore enforces the common search budget
-independently of the library's iteration limit.
-
 Both performance measures are based on clean optimality gaps at recorded IOH
 trace observations, rather than a reconstruction of every objective query or
 the noisy values available to the optimizer. At each of 300 logarithmically
@@ -269,10 +265,10 @@ denominator. Only conditions with a complete, validated trial schedule enter
 the analysis. Duplicate traces are resolved using trial identities, not
 optimization performance.
 
-Convergence is summarized by the median and interquartile range across the 20
-trials. Non-finite summaries are omitted from logarithmic plots, and finite
-gaps below $10^{-12}$ are displayed at that threshold without changing the
-numerical results.
+Convergence is summarized by the median and interquartile range
+across the 20 trials. For visualization on a logarithmic scale,
+optimality gaps below $10^{-12}$ are displayed at this threshold
+without altering the underlying numerical results.
 
 The ECDF uses 51 logarithmically spaced adaptive accuracy targets per
 function. Targets are constructed from pooled benchmark traces, counting each
@@ -294,23 +290,24 @@ each comparison. The target construction is specific to this study: because
 the bounds depend on observed benchmark performance, attainment is relative
 to these selected accuracy ranges, not to an externally fixed standard.
 
-For a fixed configuration, let $g_{m,f,r}(t)$ denote the best recorded clean
-optimality gap for method $m$ on function $f$ in trial $r$ by evaluation
-checkpoint $t$, and let $\tau_{f,j}$ denote its $j$th accuracy target. For a
-set of functions $\mathcal{F}$, aggregate attainment is calculated as
+Let $\widehat{F}_{m,f}(b)$ denote the ECDF of method $m$
+on benchmark function $f$, calculated according to
+Equation~\ref{eq:benchmark_target_ecdf} using the corresponding
+20 trials and 51 accuracy targets. For a set of benchmark
+functions $\mathcal{F}$, aggregate attainment is defined as
+
 \begin{equation}
-    E_{m,\mathcal{F}}(t) =
+    E_{m,\mathcal{F}}(b) =
     \frac{1}{|\mathcal{F}|}
-    \sum_{f\in\mathcal{F}} \frac{1}{20\cdot51}
-    \sum_{r=1}^{20}\sum_{j=1}^{51}
-    \mathbf{1}\!\left[g_{m,f,r}(t)\leq\tau_{f,j}\right].
+    \sum_{f\in\mathcal{F}} \widehat{F}_{m,f}(b).
     \label{eq:experiment_aggregate_ecdf}
 \end{equation}
-Each function contributes equally to the aggregate. Attainment is the fraction
-of trial--target pairs reached by the given evaluation count; it is not the
-fraction of trials that return the global optimum. Final attainment is
-$E_{m,\mathcal{F}}(B_{\mathrm{eval}})$. Percentages based on different function
-sets or target arrays are not directly comparable.
+
+Each benchmark function contributes equally to the aggregate.
+Final attainment is given by
+$E_{m,\mathcal{F}}(B_{\mathrm{eval}})$.
+Comparisons across methods use identical function sets and
+corresponding accuracy targets.
 
 Direct comparisons use matched function sets and trial schedules. Differences
 in synthesis effort and execution limits nevertheless restrict the analysis to
@@ -351,9 +348,9 @@ Under noise, CMA-ES initially attains targets more rapidly than the Luna
 champions but makes little progress later in the search. Luna continues
 improving, and Qwen3-Coder-Next eventually matches the final attainment of
 CMA-ES (53.2\%). Both Qwen2.5-Coder variants finish below all three classical
-references. The benefit of synthesis is therefore not uniform: some generated
-programs remain competitive under noise, whereas others struggle to match
-established methods.
+references. These results show that some generated optimizers remain
+competitive under stochastic evaluation, while others
+perform considerably worse than the classical references.
 
 \subsection{Performance Under Increasing Noise}
 
