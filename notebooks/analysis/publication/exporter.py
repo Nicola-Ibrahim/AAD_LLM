@@ -4,7 +4,6 @@ import csv
 import gzip
 import hashlib
 import json
-import shutil
 import struct
 import zlib
 from collections import defaultdict
@@ -25,10 +24,9 @@ from notebooks.analysis.publication.analysis import (
 from notebooks.analysis.publication.data import Discovery, PublicationData
 from notebooks.analysis.publication.plan import (
     CORE_PROBLEMS,
-    FigurePanelSpec,
     PublicationFigure,
     PublicationPlanner,
-    SeriesSpec,
+    model_display_name,
 )
 from notebooks.analysis.publication.render import FigureRenderer
 
@@ -123,6 +121,14 @@ _CONDITION_METRICS = (
     "has_unknown_timeout",
 )
 
+_PROMPT_ENVIRONMENT_CONFIGURATIONS = (
+    ("Explicit Baseline", "explicit", "baseline"),
+    ("Explicit Thinking", "explicit", "thinking"),
+    ("Explicit Vectorization", "explicit", "vectorization"),
+    ("Explicit Guided", "explicit", "guided"),
+    ("Implicit Baseline", "implicit", "baseline"),
+)
+
 
 class PublicationExporter:
     """Export publication figures and their evidence from saved benchmark data."""
@@ -130,6 +136,15 @@ class PublicationExporter:
     def __init__(self, root: Path, *, output: Path | None = None) -> None:
         self.root = root.resolve()
         self.output = (output or self.root / "results" / "thesis_figures").resolve()
+        self._reject_thesis_destination(self.output)
+
+    def _reject_thesis_destination(self, destination: Path) -> None:
+        """Keep publication artifacts out of the manually curated thesis tree."""
+        thesis_root = (self.root / "writing" / "thesis").resolve()
+        if destination.resolve().is_relative_to(thesis_root):
+            raise ValueError(
+                "Publication exports must stay outside writing/thesis; use results/thesis_figures."
+            )
 
     @staticmethod
     def _write_png(figure, path: Path) -> Path:
@@ -374,195 +389,353 @@ class PublicationExporter:
         analysis: PublicationAnalysis,
         output: Path,
     ) -> None:
-        """Export table values for Explicit scaffolds and Explicit/Implicit modes."""
-        eligible = [item for item in discovery.eligible if not item.is_reference]
-        configurations: dict[tuple[str, str, str], list[SeriesSpec]] = defaultdict(list)
-        for condition in eligible:
-            if condition.dimension != 10 or condition.noise_std != 0.2:
+        """Export one matched scaffold/environment comparison with shared targets."""
+        from shared.domain.bbob import BBOBFunction
+
+        dimensions = (10, 50)
+        noise_std = 0.2
+        references = {"cmaes": "CMA-ES", "de": "DE", "pso": "PSO"}
+        configuration_lookup = {
+            (mode, strategy): label
+            for label, mode, strategy in _PROMPT_ENVIRONMENT_CONFIGURATIONS
+        }
+        by_model: dict[str, dict[str, dict[tuple[int, int], object]]] = defaultdict(
+            lambda: defaultdict(dict)
+        )
+        reference_conditions: dict[str, dict[tuple[int, int], object]] = defaultdict(dict)
+
+        for condition in discovery.eligible:
+            if (
+                condition.problem_id not in CORE_PROBLEMS
+                or condition.dimension not in dimensions
+                or condition.noise_std != noise_std
+                or int(condition.metadata.get("budget", -1)) != DEFAULT_BUDGET
+            ):
                 continue
-            if "deepseek" in condition.model.casefold():
-                continue
-            if condition.mode == "explicit":
-                label = condition.strategy.replace("_", " ").title()
-                configurations[condition.model, "prompt_scaffold", label].append(
-                    SeriesSpec(
-                        label,
-                        condition.model,
-                        condition.mode,
-                        condition.strategy,
-                        condition.dimension,
-                        condition.noise_std,
+            pair = (condition.dimension, condition.problem_id)
+            if condition.is_reference:
+                reference_conditions[condition.model][pair] = condition
+            elif "deepseek" not in condition.model.casefold() and (
+                label := configuration_lookup.get((condition.mode, condition.strategy))
+            ):
+                by_model[condition.model][label][pair] = condition
+
+        model_ids = tuple(sorted(by_model))
+        available_pairs = {
+            model: {
+                label: set(by_model[model].get(label, {}))
+                for label, _, _ in _PROMPT_ENVIRONMENT_CONFIGURATIONS
+            }
+            for model in model_ids
+        }
+        compared_pairs = {}
+        for model in model_ids:
+            available_configurations = [
+                pairs for pairs in available_pairs[model].values() if pairs
+            ]
+            compared_pairs[model] = (
+                set.intersection(*available_configurations) if available_configurations else set()
+            )
+
+        all_pairs = set().union(
+            *(
+                pairs
+                for model_pairs in available_pairs.values()
+                for pairs in model_pairs.values()
+            )
+        )
+        panels_by_dimension: dict[int, list[PublicationPanel]] = defaultdict(list)
+        source_by_pair: dict[tuple[int, int], dict[str, dict]] = defaultdict(dict)
+        trial_count_by_model_config_pair: dict[tuple[str, str, tuple[int, int]], int] = {}
+        series_labels: dict[tuple[str, str], str] = {}
+
+        def add_condition(condition, label: str, *, model_id: str, config: str) -> None:
+            pair = (condition.dimension, condition.problem_id)
+            result = data.load(
+                condition.model,
+                condition.problem_id,
+                condition.dimension,
+                condition.noise_std,
+                condition.mode,
+                condition.strategy,
+            )
+            series_labels[model_id, config] = label
+            curves_by_label[pair][label] = result.runs
+            trial_sources_by_label[pair][label] = (
+                result.metadata["provenance_path"],
+                result.metadata["trial_schedule"],
+            )
+            source_by_pair[pair][label] = {
+                "model_id": condition.model,
+                "model": model_display_name(condition.model)
+                if not condition.is_reference
+                else references[condition.model],
+                "configuration": config,
+                "mode": condition.mode,
+                "strategy": condition.strategy,
+                "dimension": condition.dimension,
+                "problem_id": condition.problem_id,
+                "noise_std": condition.noise_std,
+                "evaluation_budget": result.metadata["budget"],
+                "trial_count": len(result.runs),
+                "trial_schedule": result.metadata["trial_schedule"],
+                "champion_experiment_id": result.metadata["champion_experiment_id"],
+                "champion_iteration_id": result.metadata["champion_iteration_id"],
+                "code_hash": result.metadata["code_hash"],
+                "execution_contract": result.metadata["execution_contract"],
+                "timeout_seconds": result.metadata["timeout_seconds"],
+                "provenance_path": result.metadata["provenance_path"],
+                "trace_paths": result.metadata["trace_paths"],
+            }
+            if not condition.is_reference:
+                trial_count_by_model_config_pair[model_id, config, pair] = len(result.runs)
+
+        curves_by_label: dict[tuple[int, int], dict[str, object]] = defaultdict(dict)
+        trial_sources_by_label: dict[tuple[int, int], dict[str, tuple]] = defaultdict(dict)
+        for model in model_ids:
+            for label, _, _ in _PROMPT_ENVIRONMENT_CONFIGURATIONS:
+                for pair, condition in by_model[model].get(label, {}).items():
+                    add_condition(
+                        condition,
+                        f"{model} · {label}",
+                        model_id=model,
+                        config=label,
                     )
-                )
-            if condition.strategy == "baseline":
-                label = condition.mode.title()
-                configurations[condition.model, "environment_information", label].append(
-                    SeriesSpec(
-                        label,
-                        condition.model,
-                        condition.mode,
-                        condition.strategy,
-                        condition.dimension,
-                        condition.noise_std,
+        for reference_model, reference_label in references.items():
+            for pair, condition in reference_conditions.get(reference_model, {}).items():
+                if pair in all_pairs:
+                    add_condition(
+                        condition,
+                        reference_label,
+                        model_id=reference_model,
+                        config=reference_label,
+                    )
+
+        for dimension in dimensions:
+            for dim, problem in sorted(pair for pair in all_pairs if pair[0] == dimension):
+                curves = curves_by_label[dim, problem]
+                trial_sources = trial_sources_by_label[dim, problem]
+                panels_by_dimension[dimension].append(
+                    PublicationPanel(
+                        problem,
+                        f"{dimension}D · σ={noise_std:g}",
+                        curves,
+                        noise_std=noise_std,
+                        trial_sources=trial_sources,
                     )
                 )
 
-        grouped_conditions: dict[tuple[str, str], dict[str, SeriesSpec]] = defaultdict(dict)
-        for (model, comparison, label), entries in configurations.items():
-            grouped_conditions[model, comparison][label] = entries[0]
+        prepared_by_dimension = {
+            dimension: analysis.prepare(panels, distinct_series=True)
+            for dimension, panels in panels_by_dimension.items()
+        }
+        target_by_pair = {}
+        for dimension, prepared in prepared_by_dimension.items():
+            for problem, targets in prepared.targets.items():
+                pair = (dimension, problem)
+                sources_by_identity = {}
+                for label, source in source_by_pair[pair].items():
+                    identity = (
+                        source["provenance_path"],
+                        tuple(tuple(trial) for trial in source["trial_schedule"]),
+                    )
+                    sources_by_identity[identity] = source
+                target_sources = [
+                    sources_by_identity[key] for key in sorted(sources_by_identity)
+                ]
+                target_identity = {
+                    "function": problem,
+                    "dimension": dimension,
+                    "targets": [float(value) for value in targets],
+                    "sources": [
+                        {
+                            "provenance_path": source["provenance_path"],
+                            "trial_schedule": source["trial_schedule"],
+                        }
+                        for source in target_sources
+                    ],
+                    "rule": TARGET_RULE,
+                }
+                target_id = "target-" + hashlib.sha256(
+                    json.dumps(
+                        target_identity, sort_keys=True, separators=(",", ":"), default=str
+                    ).encode()
+                ).hexdigest()[:16]
+                target_by_pair[pair] = {
+                    "target_set_id": target_id,
+                    "targets": [float(value) for value in targets],
+                    "sources": target_sources,
+                }
 
-        panel_inputs = {}
-        panel_configs = {}
-        all_sources = {}
-        for (model, comparison), selected in sorted(grouped_conditions.items()):
-            series = tuple(selected.values())
-            references = tuple(
-                SeriesSpec(label, None, None, strategy, 10, 0.2)
-                for strategy, label in (("cmaes", "CMA-ES"), ("de", "DE"), ("pso", "PSO"))
-            )
-            functions = set(CORE_PROBLEMS)
-            for item in series:
-                functions.intersection_update(
-                    condition.problem_id
-                    for condition in discovery.eligible
-                    if (
-                        condition.model,
-                        condition.dimension,
-                        condition.noise_std,
-                        condition.mode,
-                        condition.strategy,
+        ecdf_by_model_config_pair = defaultdict(dict)
+        for model in model_ids:
+            for label, _, _ in _PROMPT_ENVIRONMENT_CONFIGURATIONS:
+                for pair in compared_pairs[model] & set(by_model[model].get(label, {})):
+                    dimension, problem = pair
+                    panel = next(
+                        item
+                        for item in panels_by_dimension[dimension]
+                        if item.problem_id == problem
                     )
-                    == (item.model, 10, 0.2, item.mode, item.strategy)
-                )
-            for strategy in ("cmaes", "de", "pso"):
-                functions.intersection_update(
-                    condition.problem_id
-                    for condition in discovery.eligible
-                    if (
-                        condition.model,
-                        condition.dimension,
-                        condition.noise_std,
-                        condition.strategy,
+                    series_label = series_labels[model, label]
+                    ecdf_by_model_config_pair[model, label][pair] = float(
+                        prepared_by_dimension[dimension]
+                        .statistics_for(panel, series_label)
+                        .ecdf[-1]
                     )
-                    == (strategy, 10, 0.2, strategy)
-                )
-            function_ids = tuple(sorted(functions))
-            if not function_ids:
-                continue
-            title = f"{model} · {comparison}"
-            specification = FigurePanelSpec(
-                title,
-                function_ids,
-                (*series, *references),
-                strict_timeout=False,
-            )
-            panels, evidence = data.prepare_figure(specification)
-            panel_inputs[title] = panels
-            panel_configs[title] = (model, comparison, selected, function_ids)
-            all_sources[title] = evidence
+
+        def pair_key(pair: tuple[int, int]) -> str:
+            return f"D{pair[0]}_f{pair[1]}"
+
+        def json_value(value) -> str:
+            return json.dumps(value, default=str, sort_keys=True, separators=(",", ":"))
 
         rows = []
-        for comparison in ("prompt_scaffold", "environment_information"):
-            inputs = {
-                title: panels
-                for title, panels in panel_inputs.items()
-                if panel_configs[title][1] == comparison
-            }
-            if not inputs:
+        for model in model_ids:
+            common = compared_pairs[model]
+            if not common:
                 continue
-            prepared = analysis.prepare(
-                [panel for group in inputs.values() for panel in group], distinct_series=True
-            )
-            aggregates = analysis.aggregate_panels(inputs, prepared)
-            comparison_sources = [source for title in inputs for source in all_sources[title]]
-            comparison_target_ids, comparison_target_sources = _target_metadata(
-                prepared.targets, comparison_sources
-            )
-            for title, curves in aggregates.items():
-                model, _, selected, function_ids = panel_configs[title]
-                per_function = {}
-                for function in function_ids:
-                    source_panel = next(
-                        panel for panel in inputs[title] if panel.problem_id == function
-                    )
-                    per_function[function] = {
-                        label: float(prepared.statistics_for(source_panel, label).ecdf[-1])
-                        for label in selected
-                    }
-                for label, series in selected.items():
-                    rows.append(
-                        {
-                            "model": model,
-                            "comparison": comparison,
-                            "mode": series.mode,
-                            "strategy": series.strategy,
-                            "dimension": 10,
-                            "noise_std": 0.2,
-                            "function_ids": ";".join(map(str, function_ids)),
-                            "trial_count_per_function": min(
-                                len(
-                                    next(
-                                        panel for panel in inputs[title] if panel.problem_id == f
-                                    ).curves[label]
-                                )
-                                for f in function_ids
-                            ),
-                            "trial_counts_by_function": json.dumps(
-                                {
-                                    f: len(
-                                        next(
-                                            panel
-                                            for panel in inputs[title]
-                                            if panel.problem_id == f
-                                        ).curves[label]
-                                    )
-                                    for f in function_ids
-                                },
-                                sort_keys=True,
-                            ),
-                            "aggregate_final_ecdf_fraction": float(curves[label][-1]),
-                            "aggregate_final_ecdf_percent": float(curves[label][-1] * 100),
-                            "per_function_final_ecdf": json.dumps(
-                                {
-                                    function: per_function[function][label]
-                                    for function in function_ids
-                                }
-                            ),
-                            "targets_by_function": json.dumps(
-                                {function: prepared.targets[function] for function in function_ids}
-                            ),
-                            "target_set_ids": json.dumps(comparison_target_ids, sort_keys=True),
-                            "target_sources_by_function": json.dumps(
-                                comparison_target_sources, default=str, sort_keys=True
-                            ),
-                            "source_provenance": json.dumps(
+            scopes = [("overall", None, None, common)]
+            for dimension in sorted({dimension for dimension, _ in common}):
+                pairs = {pair for pair in common if pair[0] == dimension}
+                scopes.append(("dimension", dimension, None, pairs))
+            for problem in sorted({problem for _, problem in common}):
+                pairs = {pair for pair in common if pair[1] == problem}
+                scopes.append(("function", None, problem, pairs))
+            for dimension, problem in sorted(common):
+                scopes.append(("function_dimension", dimension, problem, {(dimension, problem)}))
+
+            available_pairs_json = {
+                label: [pair_key(pair) for pair in sorted(available_pairs[model][label])]
+                for label, _, _ in _PROMPT_ENVIRONMENT_CONFIGURATIONS
+            }
+            for scope, dimension, problem, scope_pairs in scopes:
+                if scope == "overall":
+                    def aggregate(label: str) -> float:
+                        dimension_means = [
+                            np.mean(
                                 [
-                                    source
-                                    for source in all_sources[title]
-                                    if source["label"] == label
-                                ],
-                                default=str,
-                                sort_keys=True,
-                            ),
-                        }
+                                    ecdf_by_model_config_pair[model, label][pair]
+                                    for pair in scope_pairs
+                                    if pair[0] == current_dimension
+                                ]
+                            )
+                            for current_dimension in sorted(
+                                {current_dimension for current_dimension, _ in scope_pairs}
+                            )
+                        ]
+                        return float(np.mean(dimension_means))
+
+                    aggregation_rule = (
+                        "Equal mean across dimensions of equal-function means within each dimension"
                     )
+                else:
+                    def aggregate(label: str) -> float:
+                        return float(
+                            np.mean(
+                                [
+                                    ecdf_by_model_config_pair[model, label][pair]
+                                    for pair in scope_pairs
+                                ]
+                            )
+                        )
+
+                    aggregation_rule = {
+                        "dimension": "Equal mean across matched functions at the selected dimension",
+                        "function": "Equal mean across matched dimensions for the selected function",
+                        "function_dimension": "Single function–dimension condition",
+                    }[scope]
+
+                row = {
+                    "model": model_display_name(model),
+                    "model_id": model,
+                    "statistic_scope": scope,
+                    "dimension": dimension if dimension is not None else "",
+                    "function_id": problem if problem is not None else "",
+                    "function_name": BBOBFunction.get_name(problem) if problem else "",
+                    "function_category": BBOBFunction.get_class(problem) if problem else "",
+                    "evaluation_budget": DEFAULT_BUDGET,
+                    "noise_std": noise_std,
+                    "aggregation_rule": aggregation_rule,
+                    "matched_function_dimensions": json_value(
+                        [pair_key(pair) for pair in sorted(common)]
+                    ),
+                    "available_function_dimensions_by_configuration": json_value(
+                        available_pairs_json
+                    ),
+                    "targets_by_function_dimension": json_value(
+                        {
+                            pair_key(pair): target_by_pair[pair]["targets"]
+                            for pair in sorted(scope_pairs)
+                        }
+                    ),
+                    "target_set_ids_by_function_dimension": json_value(
+                        {
+                            pair_key(pair): target_by_pair[pair]["target_set_id"]
+                            for pair in sorted(scope_pairs)
+                        }
+                    ),
+                    "target_sources_by_function_dimension": json_value(
+                        {
+                            pair_key(pair): target_by_pair[pair]["sources"]
+                            for pair in sorted(scope_pairs)
+                        }
+                    ),
+                    "trial_counts_by_configuration": json_value(
+                        {
+                            label: {
+                                pair_key(pair): trial_count_by_model_config_pair[
+                                    model, label, pair
+                                ]
+                                for pair in sorted(scope_pairs)
+                                if (model, label, pair) in trial_count_by_model_config_pair
+                            }
+                            for label, _, _ in _PROMPT_ENVIRONMENT_CONFIGURATIONS
+                        }
+                    ),
+                    "source_provenance_by_configuration": json_value(
+                        {
+                            label: {
+                                pair_key(pair): source_by_pair[pair].get(
+                                    series_labels.get((model, label), "")
+                                )
+                                for pair in sorted(scope_pairs)
+                                if series_labels.get((model, label), "")
+                                in source_by_pair[pair]
+                            }
+                            for label, _, _ in _PROMPT_ENVIRONMENT_CONFIGURATIONS
+                        }
+                    ),
+                }
+                for label, _, _ in _PROMPT_ENVIRONMENT_CONFIGURATIONS:
+                    values = ecdf_by_model_config_pair[model, label]
+                    row[label] = (
+                        aggregate(label) * 100
+                        if scope_pairs and scope_pairs.issubset(values)
+                        else "—"
+                    )
+                rows.append(row)
+
+        configuration_columns = tuple(label for label, _, _ in _PROMPT_ENVIRONMENT_CONFIGURATIONS)
         fields = (
             "model",
-            "comparison",
-            "mode",
-            "strategy",
+            "model_id",
+            "statistic_scope",
             "dimension",
+            "function_id",
+            "function_name",
+            "function_category",
+            "evaluation_budget",
             "noise_std",
-            "function_ids",
-            "trial_count_per_function",
-            "trial_counts_by_function",
-            "aggregate_final_ecdf_fraction",
-            "aggregate_final_ecdf_percent",
-            "per_function_final_ecdf",
-            "targets_by_function",
-            "target_set_ids",
-            "target_sources_by_function",
-            "source_provenance",
+            "aggregation_rule",
+            "matched_function_dimensions",
+            "available_function_dimensions_by_configuration",
+            *configuration_columns,
+            "trial_counts_by_configuration",
+            "targets_by_function_dimension",
+            "target_set_ids_by_function_dimension",
+            "target_sources_by_function_dimension",
+            "source_provenance_by_configuration",
         )
         self._write_csv(output / "prompt_environment_statistics.csv", fields, rows)
 
@@ -922,55 +1095,70 @@ class PublicationExporter:
                         "target_rule": TARGET_RULE,
                     }
             prompt_statistics = stage / "prompt_environment_statistics.csv"
-            with prompt_statistics.open(encoding="utf-8", newline="") as stream:
-                for row in csv.DictReader(stream):
-                    arrays = json.loads(row["targets_by_function"])
-                    ids = json.loads(row["target_set_ids"])
-                    sources = json.loads(row["target_sources_by_function"])
-                    if not set(arrays).issubset(ids):
-                        raise ValueError("Prompt statistics target arrays lack target IDs.")
-                    for function, targets in arrays.items():
-                        target_id = ids[function]
-                        entry = {
-                            "function_id": int(function),
-                            "targets": targets,
-                            "sources": sources[function],
-                            "scope": f"prompt/environment comparison: {row['comparison']}",
-                            "target_rule": TARGET_RULE,
-                        }
-                        existing = figure_target_sets.get(target_id)
-                        if existing is not None and any(
-                            existing[key] != entry[key]
-                            for key in ("function_id", "targets", "sources", "target_rule")
-                        ):
-                            raise ValueError(f"Conflicting target-set metadata for {target_id}.")
-                        if existing is None:
-                            figure_target_sets[target_id] = entry
-            with prompt_statistics.open(encoding="utf-8", newline="") as stream:
-                for row in csv.DictReader(stream):
-                    arrays = json.loads(row["targets_by_function"])
-                    ids = json.loads(row["target_set_ids"])
-                    for function, target_id in ids.items():
-                        registered = figure_target_sets.get(target_id)
-                        if (
-                            registered is None
-                            or registered["function_id"] != int(function)
-                            or function in arrays
-                            and registered["targets"] != arrays[function]
-                        ):
-                            raise ValueError(
-                                f"Prompt target {target_id} does not resolve to its exact array."
-                            )
+            previous_csv_limit = csv.field_size_limit()
+            csv.field_size_limit(max(previous_csv_limit, prompt_statistics.stat().st_size))
+            try:
+                with prompt_statistics.open(encoding="utf-8", newline="") as stream:
+                    prompt_rows = list(csv.DictReader(stream))
+            finally:
+                csv.field_size_limit(previous_csv_limit)
+            for row in prompt_rows:
+                arrays = json.loads(row["targets_by_function_dimension"])
+                ids = json.loads(row["target_set_ids_by_function_dimension"])
+                sources = json.loads(row["target_sources_by_function_dimension"])
+                if not set(arrays).issubset(ids):
+                    raise ValueError("Prompt statistics target arrays lack target IDs.")
+                for pair, targets in arrays.items():
+                    dimension, function = pair.split("_f", maxsplit=1)
+                    target_id = ids[pair]
+                    entry = {
+                        "function_id": int(function),
+                        "dimension": int(dimension.removeprefix("D")),
+                        "targets": targets,
+                        "sources": sources[pair],
+                        "scope": (
+                            "unified prompt/environment comparison: "
+                            f"{row['statistic_scope']}"
+                        ),
+                        "target_rule": TARGET_RULE,
+                    }
+                    existing = figure_target_sets.get(target_id)
+                    if existing is not None and any(
+                        existing[key] != entry[key]
+                        for key in (
+                            "function_id",
+                            "dimension",
+                            "targets",
+                            "sources",
+                            "target_rule",
+                        )
+                    ):
+                        raise ValueError(f"Conflicting target-set metadata for {target_id}.")
+                    if existing is None:
+                        figure_target_sets[target_id] = entry
+            for row in prompt_rows:
+                arrays = json.loads(row["targets_by_function_dimension"])
+                ids = json.loads(row["target_set_ids_by_function_dimension"])
+                for pair, target_id in ids.items():
+                    dimension, function = pair.split("_f", maxsplit=1)
+                    registered = figure_target_sets.get(target_id)
+                    if (
+                        registered is None
+                        or registered["function_id"] != int(function)
+                        or registered["dimension"] != int(dimension.removeprefix("D"))
+                        or pair in arrays
+                        and registered["targets"] != arrays[pair]
+                    ):
+                        raise ValueError(
+                            f"Prompt target {target_id} does not resolve to its exact array."
+                        )
             self.export_curves(
                 manifest_path,
                 stage / "figure_curves.json.gz",
                 condition_target_sets=condition_target_sets,
                 figure_target_sets=figure_target_sets,
             )
-            with (stage / "prompt_environment_statistics.csv").open(
-                encoding="utf-8", newline=""
-            ) as stream:
-                prompt_row_count = sum(1 for _ in csv.DictReader(stream))
+            prompt_row_count = len(prompt_rows)
             with (stage / "experimental_condition_statistics.csv").open(
                 encoding="utf-8", newline=""
             ) as stream:
@@ -1039,19 +1227,7 @@ class PublicationExporter:
                 except OSError:
                     pass
 
-        self._sync_thesis_images(expected_names)
         return self.output
-
-    def _sync_thesis_images(self, filenames: list[str]) -> None:
-        """Copy the exact publication set into the thesis experiment image folder."""
-        destination = self.root / "writing" / "thesis" / "images" / "experiments"
-        destination.mkdir(parents=True, exist_ok=True)
-        expected = set(filenames)
-        for image in destination.glob("*.png"):
-            if image.name not in expected:
-                image.unlink()
-        for filename in filenames:
-            shutil.copy2(self.output / filename, destination / filename)
 
     def export_curves(
         self,
@@ -1070,6 +1246,8 @@ class PublicationExporter:
         destination = (
             destination if destination is not None else manifest.with_name("figure_curves.json.gz")
         )
+        destination = destination.resolve()
+        self._reject_thesis_destination(destination)
         if not str(destination).endswith(".json.gz"):
             raise ValueError("The numerical export destination must end in .json.gz.")
         families: dict[tuple[str, str], list[dict]] = defaultdict(list)
