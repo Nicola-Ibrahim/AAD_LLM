@@ -347,7 +347,8 @@ class PublicationData:
                         **{
                             key: value
                             for key, value in result.metadata.items()
-                            if key not in {"failed_trials", "terminal_failure_count"}
+                            if key
+                            not in {"failed_trials", "terminal_failure_count", "trial_outcomes"}
                         },
                         "successful_executions": result.metadata["trial_count"]
                         - result.metadata["terminal_failure_count"],
@@ -757,10 +758,50 @@ class PublicationData:
         if not baseline and not execution_contract:
             raise ValueError(f"Missing candidate execution contract in {path}")
         trial_records = record.get("trial_records", [])
+        true_optima = record.get("true_optima")
+        if true_optima is None:
+            true_optima = [None] * len(record["clean_errors"])
+        if len(true_optima) != len(record["clean_errors"]):
+            raise ValueError(f"Recorded true-optimum values do not align with trials in {path}")
         failures = []
+        trial_outcomes = []
         for i, run in zip(sorted(indices, key=identities.__getitem__), runs, strict=True):
             trial = trial_records[i] if i < len(trial_records) else {}
-            if np.isfinite(record["clean_errors"][i]) and not trial.get("error_type"):
+            returned_gap = float(record["clean_errors"][i])
+            error_type = trial.get("error_type")
+            completed = np.isfinite(returned_gap) and not error_type
+            failure_reason = (
+                None
+                if completed
+                else trial.get("error_message")
+                or error_type
+                or "Nonfinite terminal clean error (reason not recorded)"
+            )
+            trial_outcomes.append(
+                {
+                    "instance_id": identities[i][0],
+                    "seed": identities[i][1],
+                    "execution_status": "completed" if completed else "failed",
+                    "evaluation_count": record["evaluations_used"][i],
+                    "trace_point_count": run.eval_count,
+                    "final_recorded_clean_optimality_gap": (
+                        run.final_value if run.eval_count else None
+                    ),
+                    "best_recorded_clean_optimality_gap": (
+                        run.best_value if run.eval_count else None
+                    ),
+                    "returned_solution_gap": returned_gap,
+                    "true_optimum": true_optima[i],
+                    "runtime_seconds": record["runtimes"][i],
+                    "timeout_seconds": trial.get("execution_timeout_seconds", top_timeout),
+                    "error_type": error_type,
+                    "error_message": trial.get("error_message"),
+                    "failure_reason": failure_reason,
+                    "trace_run_index": trial.get("trace_run_index"),
+                    "trace_available": bool(run.eval_count),
+                }
+            )
+            if completed:
                 continue
             failures.append(
                 {
@@ -769,10 +810,8 @@ class PublicationData:
                     "runtime_seconds": record["runtimes"][i],
                     "timeout_seconds": trial.get("execution_timeout_seconds", top_timeout),
                     "evaluations_completed": record["evaluations_used"][i],
-                    "error_type": trial.get("error_type"),
-                    "failure_reason": trial.get("error_message")
-                    or trial.get("error_type")
-                    or "Nonfinite terminal clean error (reason not recorded)",
+                    "error_type": error_type,
+                    "failure_reason": failure_reason,
                     "trace_available": bool(run.eval_count),
                     "recorded_trace_points": run.eval_count,
                 }
@@ -797,6 +836,7 @@ class PublicationData:
             "strategy": strategy if not baseline else "reference",
             "champion_experiment_id": champion["experiment_id"] if champion else None,
             "champion_iteration_id": champion["iteration_id"] if champion else None,
+            "champion_algorithm_name": champion["algorithm_name"] if champion else None,
             "code_hash": code_hash,
             "code_path": champion["code_path"] if champion else None,
             "trial_count": len(runs),
@@ -810,6 +850,7 @@ class PublicationData:
                 not bool(failure["trace_available"]) for failure in failures
             ),
             "benchmark_failures": failures,
+            "trial_outcomes": trial_outcomes,
             "budget": record["budget"],
             "trial_schedule": SCHEDULE,
             "timeout_seconds": sorted(v for v in timeouts if v is not None)[0]

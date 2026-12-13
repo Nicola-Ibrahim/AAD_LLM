@@ -16,12 +16,13 @@ import plotly.io as pio
 from notebooks.analysis.publication.analysis import (
     CONVERGENCE_RULE,
     DEFAULT_BUDGET,
+    GRID_POINTS,
     OBSERVATION_RULE,
     TARGET_RULE,
     PublicationAnalysis,
     PublicationPanel,
 )
-from notebooks.analysis.publication.data import Discovery, PublicationData
+from notebooks.analysis.publication.data import SCHEDULE, Discovery, PublicationData
 from notebooks.analysis.publication.plan import (
     CORE_PROBLEMS,
     PublicationFigure,
@@ -127,7 +128,13 @@ _PROMPT_ENVIRONMENT_CONFIGURATIONS = (
     ("Explicit Vectorization", "explicit", "vectorization"),
     ("Explicit Guided", "explicit", "guided"),
     ("Implicit Baseline", "implicit", "baseline"),
+    ("Implicit Thinking", "implicit", "thinking"),
+    ("Implicit Vectorization", "implicit", "vectorization"),
+    ("Implicit Guided", "implicit", "guided"),
 )
+
+_DATASET_SCHEMA_VERSION = "1.0"
+_TRACE_BATCH_ROWS = 65_536
 
 
 class PublicationExporter:
@@ -216,6 +223,389 @@ class PublicationExporter:
             inventory,
         )
         self._write_csv(output / "benchmark_failures.csv", _CONDITION + _FAILURE, failures)
+
+    @staticmethod
+    def _stable_id(prefix: str, identity: dict) -> str:
+        encoded = json.dumps(identity, sort_keys=True, separators=(",", ":"), default=str)
+        return f"{prefix}-{hashlib.sha256(encoded.encode()).hexdigest()[:24]}"
+
+    def _write_reproducibility_dataset(
+        self,
+        data: PublicationData,
+        discovery: Discovery,
+        output: Path,
+    ) -> dict[str, int]:
+        """Export validated condition, trial, and unmodified IOH observation records."""
+        from shared.domain.bbob import BBOBFunction
+
+        conditions_path = output / "conditions.csv"
+        trials_path = output / "benchmark_trials.csv"
+        trace_filename = "benchmark_traces.csv"
+        traces_path = output / trace_filename
+        metadata_path = output / "analysis_metadata.json"
+        condition_fields = (
+            "condition_id",
+            "entity_type",
+            "model_id",
+            "optimizer_id",
+            "model_or_classical_optimizer",
+            "problem_id",
+            "problem_name",
+            "dimension",
+            "noise_model",
+            "noise_coefficient",
+            "information_mode",
+            "prompt_scaffold",
+            "evaluation_budget",
+            "experiment_id",
+            "selected_champion_id",
+            "selected_champion_name",
+            "champion_code_hash",
+            "source_provenance_json",
+        )
+        trial_fields = (
+            "condition_id",
+            "trial_id",
+            "instance_id",
+            "seed",
+            "execution_status",
+            "evaluation_count",
+            "trace_point_count",
+            "final_recorded_clean_optimality_gap",
+            "best_recorded_clean_optimality_gap",
+            "returned_solution_gap",
+            "true_optimum",
+            "runtime_seconds",
+            "timeout_seconds",
+            "error_type",
+            "error_message",
+            "failure_reason",
+            "trace_available",
+            "trace_run_index",
+        )
+
+        condition_rows = []
+        trial_rows = []
+        condition_by_id = {}
+        series_by_condition = {}
+        for condition in discovery.eligible:
+            metadata = condition.metadata
+            is_reference = condition.is_reference
+            identity = {
+                "model": condition.model,
+                "problem_id": condition.problem_id,
+                "dimension": condition.dimension,
+                "noise_model": metadata["noise_model"],
+                "noise_coefficient": condition.noise_std,
+                "information_mode": condition.mode,
+                "prompt_scaffold": condition.strategy,
+                "experiment_id": metadata["champion_experiment_id"],
+                "iteration_id": metadata["champion_iteration_id"],
+                "code_hash": metadata["code_hash"],
+            }
+            condition_id = self._stable_id("condition", identity)
+            if condition_id in condition_by_id:
+                raise ValueError(f"Duplicate experimental condition identity: {identity}")
+            provenance = {
+                "provenance_path": str(metadata["provenance_path"]),
+                "trace_paths": [str(path) for path in metadata["trace_paths"]],
+                "trace_alignment": {
+                    key: metadata.get(key)
+                    for key in ("trace_run_indices", "trace_alignment")
+                    if key in metadata
+                },
+                "error_definition": metadata.get("error_definition"),
+                "execution_contract": metadata.get("execution_contract"),
+                "recorded_timeouts": metadata.get("recorded_timeouts", []),
+                "timeout_unknown": metadata.get("has_unknown_timeout"),
+            }
+            row = {
+                "condition_id": condition_id,
+                "entity_type": "classical_reference" if is_reference else "generated_optimizer",
+                "model_id": "" if is_reference else condition.model,
+                "optimizer_id": condition.model if is_reference else "",
+                "model_or_classical_optimizer": condition.model,
+                "problem_id": condition.problem_id,
+                "problem_name": BBOBFunction.get_name(condition.problem_id),
+                "dimension": condition.dimension,
+                "noise_model": metadata["noise_model"],
+                "noise_coefficient": condition.noise_std,
+                "information_mode": condition.mode,
+                "prompt_scaffold": condition.strategy,
+                "evaluation_budget": metadata["budget"],
+                "experiment_id": metadata["champion_experiment_id"] or "",
+                "selected_champion_id": (
+                    f"{metadata['champion_experiment_id']}:{metadata['champion_iteration_id']}"
+                    if metadata["champion_experiment_id"] is not None
+                    else ""
+                ),
+                "selected_champion_name": metadata.get("champion_algorithm_name") or "",
+                "champion_code_hash": metadata.get("code_hash") or "",
+                "source_provenance_json": json.dumps(
+                    provenance, sort_keys=True, separators=(",", ":"), default=str
+                ),
+            }
+            condition_rows.append(row)
+            condition_by_id[condition_id] = condition
+            result = data.load(
+                condition.model,
+                condition.problem_id,
+                condition.dimension,
+                condition.noise_std,
+                condition.mode,
+                condition.strategy,
+            )
+            outcomes = result.metadata["trial_outcomes"]
+            if len(outcomes) != len(SCHEDULE):
+                raise ValueError(
+                    f"{condition_id}: expected 20 scheduled trials, got {len(outcomes)}"
+                )
+            identities = [(item["instance_id"], item["seed"]) for item in outcomes]
+            if len(set(identities)) != len(identities) or set(identities) != set(SCHEDULE):
+                raise ValueError(
+                    f"{condition_id}: trial identities do not match the recorded schedule"
+                )
+            series_by_condition[condition_id] = result
+            for outcome in outcomes:
+                trial_identity = {
+                    "condition_id": condition_id,
+                    "instance_id": outcome["instance_id"],
+                    "seed": outcome["seed"],
+                }
+                trial_id = self._stable_id("trial", trial_identity)
+                trial_rows.append(
+                    {
+                        "condition_id": condition_id,
+                        "trial_id": trial_id,
+                        "instance_id": outcome["instance_id"],
+                        "seed": outcome["seed"],
+                        "execution_status": outcome["execution_status"],
+                        "evaluation_count": outcome["evaluation_count"],
+                        "trace_point_count": outcome["trace_point_count"],
+                        "final_recorded_clean_optimality_gap": outcome[
+                            "final_recorded_clean_optimality_gap"
+                        ],
+                        "best_recorded_clean_optimality_gap": outcome[
+                            "best_recorded_clean_optimality_gap"
+                        ],
+                        "returned_solution_gap": outcome["returned_solution_gap"],
+                        "true_optimum": outcome["true_optimum"],
+                        "runtime_seconds": outcome["runtime_seconds"],
+                        "timeout_seconds": outcome["timeout_seconds"],
+                        "error_type": outcome["error_type"],
+                        "error_message": outcome["error_message"],
+                        "failure_reason": outcome["failure_reason"],
+                        "trace_available": outcome["trace_available"],
+                        "trace_run_index": outcome["trace_run_index"],
+                    }
+                )
+
+        if len({row["condition_id"] for row in condition_rows}) != len(condition_rows):
+            raise ValueError("Condition IDs are not unique.")
+        trial_ids = [row["trial_id"] for row in trial_rows]
+        if len(set(trial_ids)) != len(trial_ids):
+            raise ValueError("Trial IDs are not unique.")
+        condition_ids = set(condition_by_id)
+        if any(row["condition_id"] not in condition_ids for row in trial_rows):
+            raise ValueError("A benchmark trial references an unknown condition.")
+        self._write_csv(conditions_path, condition_fields, condition_rows)
+        self._write_csv(trials_path, trial_fields, trial_rows)
+
+        trace_fields = (
+            "condition_id",
+            "trial_id",
+            "objective_evaluation_index",
+            "recorded_clean_optimality_gap",
+        )
+        trial_id_by_identity = {
+            (row["condition_id"], row["instance_id"], row["seed"]): row["trial_id"]
+            for row in trial_rows
+        }
+        condition_id_by_trial = {row["trial_id"]: row["condition_id"] for row in trial_rows}
+        known_trial_ids = set(trial_ids)
+        source_evaluation_hash = hashlib.sha256()
+        source_gap_hash = hashlib.sha256()
+        trace_rows = 0
+        with traces_path.open("w", encoding="utf-8", newline="") as csv_stream:
+            csv_writer = csv.DictWriter(csv_stream, fieldnames=trace_fields)
+            csv_writer.writeheader()
+            for condition_id, result in series_by_condition.items():
+                for outcome, run in zip(
+                    result.metadata["trial_outcomes"], result.runs, strict=True
+                ):
+                    if not run.eval_count:
+                        continue
+                    evaluations = np.asarray(run.evaluations, dtype="<f8")
+                    gaps = np.asarray(run.raw_objectives, dtype="<f8")
+                    source_evaluation_hash.update(evaluations.tobytes())
+                    source_gap_hash.update(gaps.tobytes())
+                    trial_id = trial_id_by_identity[
+                        (condition_id, outcome["instance_id"], outcome["seed"])
+                    ]
+                    csv_writer.writerows(
+                        {
+                            "condition_id": condition_id,
+                            "trial_id": trial_id,
+                            "objective_evaluation_index": float(evaluation),
+                            "recorded_clean_optimality_gap": float(gap),
+                        }
+                        for evaluation, gap in zip(evaluations, gaps, strict=True)
+                    )
+                    trace_rows += len(evaluations)
+
+        exported_evaluation_hash = hashlib.sha256()
+        exported_gap_hash = hashlib.sha256()
+        observed_trial_counts: dict[str, int] = defaultdict(int)
+        exported_rows = 0
+        evaluation_values = []
+        gap_values = []
+        with traces_path.open(encoding="utf-8", newline="") as stream:
+            for row in csv.DictReader(stream):
+                condition_id = row["condition_id"]
+                trial_id = row["trial_id"]
+                if trial_id not in known_trial_ids:
+                    raise ValueError("Trace CSV references an unknown trial.")
+                if condition_id_by_trial[trial_id] != condition_id:
+                    raise ValueError("Trace CSV condition and trial references do not match.")
+                evaluation = float(row["objective_evaluation_index"])
+                gap = float(row["recorded_clean_optimality_gap"])
+                if not np.isfinite(evaluation):
+                    raise ValueError("Trace CSV contains a nonfinite evaluation index.")
+                observed_trial_counts[trial_id] += 1
+                evaluation_values.append(evaluation)
+                gap_values.append(gap)
+                exported_rows += 1
+                if len(evaluation_values) == _TRACE_BATCH_ROWS:
+                    exported_evaluation_hash.update(
+                        np.asarray(evaluation_values, dtype="<f8").tobytes()
+                    )
+                    exported_gap_hash.update(np.asarray(gap_values, dtype="<f8").tobytes())
+                    evaluation_values.clear()
+                    gap_values.clear()
+        if evaluation_values:
+            exported_evaluation_hash.update(np.asarray(evaluation_values, dtype="<f8").tobytes())
+            exported_gap_hash.update(np.asarray(gap_values, dtype="<f8").tobytes())
+
+        if exported_rows != trace_rows:
+            raise ValueError(f"Trace row count changed: wrote {trace_rows}, read {exported_rows}.")
+        if (
+            exported_evaluation_hash.digest() != source_evaluation_hash.digest()
+            or exported_gap_hash.digest() != source_gap_hash.digest()
+        ):
+            raise ValueError("Trace read-back changed recorded values or their precision.")
+        for row in trial_rows:
+            if observed_trial_counts[row["trial_id"]] != row["trace_point_count"]:
+                raise ValueError(f"Trace row count mismatch for trial {row['trial_id']}.")
+
+        database_path = self.root / "data/db.sqlite3"
+        metadata = {
+            "schema_version": _DATASET_SCHEMA_VERSION,
+            "source_dataset": {
+                "database_path": database_path.relative_to(self.root).as_posix(),
+                "eligible_condition_count": len(condition_rows),
+                "excluded_provenance_count": len(discovery.excluded),
+                "provenance_paths": sorted(
+                    str(condition.metadata["provenance_path"]) for condition in discovery.eligible
+                ),
+                "excluded_provenance": discovery.excluded,
+            },
+            "schema": {
+                "conditions": list(condition_fields),
+                "benchmark_trials": list(trial_fields),
+                "benchmark_traces": [
+                    {"name": field, "type": "string" if index < 2 else "float64"}
+                    for index, field in enumerate(trace_fields)
+                ],
+                "benchmark_traces_format": "CSV",
+                "numeric_storage": "IEEE-754 float64; no rounding or downsampling",
+            },
+            "analysis_methodology": {
+                "ecdf_calculation": OBSERVATION_RULE,
+                "adaptive_target_generation": TARGET_RULE,
+                "target_count": 51,
+                "target_arrays_are_selection_specific": True,
+                "evaluation_grid": {
+                    "points": GRID_POINTS,
+                    "minimum_evaluations": 1,
+                    "maximum_evaluations": DEFAULT_BUDGET,
+                    "spacing": "logarithmic",
+                },
+                "convergence_calculation": CONVERGENCE_RULE,
+                "aggregation": "Equal weighting across functions; do not aggregate raw gaps across functions.",
+                "prompt_environment_aggregation": (
+                    "Configurations use each model's common function–dimension coverage. Overall "
+                    "attainment equally averages dimension-level means, each dimension equally "
+                    "averages functions, and function rows equally average available dimensions."
+                ),
+                "failed_trials": (
+                    "Scheduled execution failures remain in benchmark_trials.csv. Failures with "
+                    "trace observations retain every observation; zero-observation failures have "
+                    "no trace rows and remain represented in trial counts/ECDF denominators."
+                ),
+                "missing_observations": (
+                    "No synthetic observations are added before a trial's first recorded point. "
+                    "The last recorded incumbent carries forward after the trace ends."
+                ),
+                "incomplete_conditions": (
+                    "Only conditions accepted by PublicationData discovery are exported; rejected "
+                    "provenance artifact details are included in source_dataset.excluded_provenance."
+                ),
+                "source_values": "Raw validated RunTrace evaluations and raw_objectives from IOH traces.",
+            },
+            "validation": {
+                "condition_ids_unique": True,
+                "trial_ids_unique": True,
+                "all_trial_condition_references_valid": True,
+                "trials_per_condition": len(SCHEDULE),
+                "trial_schedule": [list(pair) for pair in SCHEDULE],
+                "trace_rows": trace_rows,
+                "all_trace_trial_references_valid": True,
+                "all_recorded_trace_lengths_match_trial_table": True,
+                "trace_readback_matches_float64_source_values": True,
+                "source_value_hashes": {
+                    "evaluation_index_sha256": source_evaluation_hash.hexdigest(),
+                    "recorded_gap_sha256": source_gap_hash.hexdigest(),
+                },
+            },
+            "files": {
+                "conditions.csv": {"rows": len(condition_rows)},
+                "benchmark_trials.csv": {"rows": len(trial_rows)},
+                trace_filename: {"rows": trace_rows},
+            },
+        }
+        metadata_path.write_text(
+            json.dumps(metadata, indent=2, sort_keys=True, default=str), encoding="utf-8"
+        )
+        return {
+            "conditions": len(condition_rows),
+            "trials": len(trial_rows),
+            "trace_rows": trace_rows,
+        }
+
+    def export_datasets(self) -> Path:
+        """Refresh reusable tabular datasets without rerendering publication figures."""
+        self.output.mkdir(parents=True, exist_ok=True)
+        data = PublicationData(self.root)
+        discovery = data.discover()
+        analysis = PublicationAnalysis(DEFAULT_BUDGET)
+        filenames = (
+            "conditions.csv",
+            "benchmark_trials.csv",
+            "benchmark_traces.csv",
+            "analysis_metadata.json",
+            "prompt_environment_statistics.csv",
+        )
+        with TemporaryDirectory(prefix=".publication-data-stage-", dir=self.output) as stage_name:
+            stage = Path(stage_name)
+            self._write_prompt_environment_statistics(data, discovery, analysis, stage)
+            self._write_reproducibility_dataset(data, discovery, stage)
+            for filename in filenames:
+                source = stage / filename
+                if not source.is_file():
+                    raise ValueError(f"Dataset export did not create {filename}.")
+            for filename in filenames:
+                (stage / filename).replace(self.output / filename)
+        return self.output
 
     @staticmethod
     def _panel_inputs(data: PublicationData, figure: PublicationFigure):
@@ -396,8 +786,7 @@ class PublicationExporter:
         noise_std = 0.2
         references = {"cmaes": "CMA-ES", "de": "DE", "pso": "PSO"}
         configuration_lookup = {
-            (mode, strategy): label
-            for label, mode, strategy in _PROMPT_ENVIRONMENT_CONFIGURATIONS
+            (mode, strategy): label for label, mode, strategy in _PROMPT_ENVIRONMENT_CONFIGURATIONS
         }
         by_model: dict[str, dict[str, dict[tuple[int, int], object]]] = defaultdict(
             lambda: defaultdict(dict)
@@ -430,19 +819,13 @@ class PublicationExporter:
         }
         compared_pairs = {}
         for model in model_ids:
-            available_configurations = [
-                pairs for pairs in available_pairs[model].values() if pairs
-            ]
+            available_configurations = [pairs for pairs in available_pairs[model].values() if pairs]
             compared_pairs[model] = (
                 set.intersection(*available_configurations) if available_configurations else set()
             )
 
         all_pairs = set().union(
-            *(
-                pairs
-                for model_pairs in available_pairs.values()
-                for pairs in model_pairs.values()
-            )
+            *(pairs for model_pairs in available_pairs.values() for pairs in model_pairs.values())
         )
         panels_by_dimension: dict[int, list[PublicationPanel]] = defaultdict(list)
         source_by_pair: dict[tuple[int, int], dict[str, dict]] = defaultdict(dict)
@@ -540,9 +923,7 @@ class PublicationExporter:
                         tuple(tuple(trial) for trial in source["trial_schedule"]),
                     )
                     sources_by_identity[identity] = source
-                target_sources = [
-                    sources_by_identity[key] for key in sorted(sources_by_identity)
-                ]
+                target_sources = [sources_by_identity[key] for key in sorted(sources_by_identity)]
                 target_identity = {
                     "function": problem,
                     "dimension": dimension,
@@ -556,11 +937,14 @@ class PublicationExporter:
                     ],
                     "rule": TARGET_RULE,
                 }
-                target_id = "target-" + hashlib.sha256(
-                    json.dumps(
-                        target_identity, sort_keys=True, separators=(",", ":"), default=str
-                    ).encode()
-                ).hexdigest()[:16]
+                target_id = (
+                    "target-"
+                    + hashlib.sha256(
+                        json.dumps(
+                            target_identity, sort_keys=True, separators=(",", ":"), default=str
+                        ).encode()
+                    ).hexdigest()[:16]
+                )
                 target_by_pair[pair] = {
                     "target_set_id": target_id,
                     "targets": [float(value) for value in targets],
@@ -611,6 +995,7 @@ class PublicationExporter:
             }
             for scope, dimension, problem, scope_pairs in scopes:
                 if scope == "overall":
+
                     def aggregate(label: str) -> float:
                         dimension_means = [
                             np.mean(
@@ -630,6 +1015,7 @@ class PublicationExporter:
                         "Equal mean across dimensions of equal-function means within each dimension"
                     )
                 else:
+
                     def aggregate(label: str) -> float:
                         return float(
                             np.mean(
@@ -684,9 +1070,7 @@ class PublicationExporter:
                     "trial_counts_by_configuration": json_value(
                         {
                             label: {
-                                pair_key(pair): trial_count_by_model_config_pair[
-                                    model, label, pair
-                                ]
+                                pair_key(pair): trial_count_by_model_config_pair[model, label, pair]
                                 for pair in sorted(scope_pairs)
                                 if (model, label, pair) in trial_count_by_model_config_pair
                             }
@@ -700,8 +1084,7 @@ class PublicationExporter:
                                     series_labels.get((model, label), "")
                                 )
                                 for pair in sorted(scope_pairs)
-                                if series_labels.get((model, label), "")
-                                in source_by_pair[pair]
+                                if series_labels.get((model, label), "") in source_by_pair[pair]
                             }
                             for label, _, _ in _PROMPT_ENVIRONMENT_CONFIGURATIONS
                         }
@@ -1072,6 +1455,7 @@ class PublicationExporter:
                 raise ValueError(f"Expected eight figure rows; generated {len(analysis_rows)}.")
             self._validate_successful_paths(analysis_rows, staged_directory=stage)
             self._write_prompt_environment_statistics(data, discovery, analysis, stage)
+            dataset_counts = self._write_reproducibility_dataset(data, discovery, stage)
             condition_target_sets = self._write_condition_statistics(
                 data, discovery, analysis, stage
             )
@@ -1117,8 +1501,7 @@ class PublicationExporter:
                         "targets": targets,
                         "sources": sources[pair],
                         "scope": (
-                            "unified prompt/environment comparison: "
-                            f"{row['statistic_scope']}"
+                            f"unified prompt/environment comparison: {row['statistic_scope']}"
                         ),
                         "target_rule": TARGET_RULE,
                     }
@@ -1176,6 +1559,7 @@ class PublicationExporter:
                 f"Terminal failures with recorded progress: {sum(int(item.metadata['terminally_unsuccessful_with_progress']) for item in discovery.eligible)}.",
                 f"Terminal failures without valid observations: {sum(int(item.metadata['terminally_unsuccessful_without_observations']) for item in discovery.eligible)}.",
                 f"Prompt/environment comparison rows: {prompt_row_count}.",
+                f"Reusable raw dataset: {dataset_counts['conditions']} conditions, {dataset_counts['trials']} scheduled trials, and {dataset_counts['trace_rows']} recorded observations.",
                 f"Per-condition statistical rows: {condition_row_count}.",
                 "Shared adaptive target arrays are reused by Figures 1, 2, 5 and 8; Figures 6 and 7 share a separate full-suite target set.",
                 "See figure_catalog.json for per-condition validation and exclusions.",
