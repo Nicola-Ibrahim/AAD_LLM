@@ -10,6 +10,7 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
 import plotly.io as pio
@@ -30,6 +31,14 @@ from notebooks.analysis.publication.plan import (
     model_display_name,
 )
 from notebooks.analysis.publication.render import FigureRenderer
+from notebooks.analysis.publication.synthesis_evolution import (
+    CANDIDATE_HISTORY_FIELDS,
+    SYNTHESIS_FUNCTIONS,
+    SYNTHESIS_MODELS,
+    SYNTHESIS_NOISES,
+    analyze_synthesis_history,
+    load_synthesis_history,
+)
 
 
 def _numbers(array: np.ndarray) -> list[float | str]:
@@ -201,6 +210,129 @@ class PublicationExporter:
             writer = csv.DictWriter(stream, fieldnames=fields)
             writer.writeheader()
             writer.writerows(rows)
+
+    def _write_publication_zip(self) -> Path:
+        """Package the current publication outputs after their staged export succeeds."""
+        archive = self.output / "publication_figures.zip"
+        temporary = self.output / ".publication_figures.zip.tmp"
+        files = sorted(
+            path
+            for path in self.output.rglob("*")
+            if path.is_file() and path not in {archive, temporary}
+        )
+        try:
+            with ZipFile(temporary, "w", ZIP_DEFLATED, compresslevel=6) as output_zip:
+                for path in files:
+                    output_zip.write(path, path.relative_to(self.output))
+            temporary.replace(archive)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return archive
+
+    def _write_synthesis_evolution(
+        self, output: Path, renderer: FigureRenderer
+    ) -> tuple[dict, dict]:
+        """Create Figure 09 and export its matched synthesis history and statistics."""
+        records = load_synthesis_history(self.root)
+        results = analyze_synthesis_history(records)
+        filename = "09_synthesis_evolution.png"
+        self._write_png(
+            renderer.build_synthesis_evolution(results["curves"], models=SYNTHESIS_MODELS),
+            output / filename,
+        )
+        stats_path = output / "synthesis_evolution_statistics.csv"
+        self._write_csv(stats_path, tuple(results["statistics"][0]), results["statistics"])
+        history_path = output / "synthesis_candidate_history.csv"
+        self._write_csv(
+            history_path,
+            CANDIDATE_HISTORY_FIELDS,
+            results["candidate_history"],
+        )
+        coverage_by_noise = {
+            f"sigma_{noise:g}": {
+                model: results["coverage"][model, noise] for model in SYNTHESIS_MODELS
+            }
+            for noise in SYNTHESIS_NOISES
+        }
+        manifest_row = {
+            "group": "publication",
+            "figure": "09_synthesis_evolution",
+            "filename": filename,
+            "kind": "synthesis_evolution",
+            "purpose": "Matched-model proportion of synthesis runs with a tenfold clean-gap reduction by generation.",
+            "limitation": "Runs without a successful reference candidate in generations 1–10 are excluded from the proportion denominator and listed in coverage counts.",
+            "functions": ";".join(map(str, SYNTHESIS_FUNCTIONS)),
+            "budget": "varies as recorded",
+            "trial_schedule": "Synthesis runs, generation order follows persisted iteration IDs",
+            "comparison_policy": "Intersection of requested configurations with a successful reference candidate within generations 1–10 for all five LLMs",
+            "plan_version": "v5",
+            "compact_panels": json.dumps(
+                {
+                    "Deterministic · σ=0": SYNTHESIS_FUNCTIONS,
+                    "Stochastic · σ=0.2": SYNTHESIS_FUNCTIONS,
+                }
+            ),
+            "shared_noise_coefficients": "0.0;0.2",
+            "model_coverage_by_panel": json.dumps(coverage_by_noise, sort_keys=True),
+            "aggregate_groups": "",
+            "targets": "",
+            "target_set_ids": "",
+            "target_sources_by_function": "",
+            "evaluation_budget": "",
+            "target_rule": "First successful candidate gap is the within-run reference; improvement ratio is max(reference, 1e-12)/max(best-so-far, 1e-12); prior best successful gap carries forward after failures.",
+            "axis_scaling": json.dumps({"range_percent": [0, 100], "tick_percent": 20}),
+            "sources": json.dumps(
+                {
+                    "database": "data/db.sqlite3",
+                    "statistics_csv": stats_path.name,
+                    "candidate_history_csv": history_path.name,
+                    "matched_configuration_count": len(results["matched_configurations"]),
+                    "model_ids": SYNTHESIS_MODELS,
+                },
+                sort_keys=True,
+            ),
+            "status": "exported",
+            "reason": "",
+            "path": str((self.output / filename).relative_to(self.root)),
+        }
+        return manifest_row, results
+
+    def export_synthesis_evolution(self) -> Path:
+        """Refresh Figure 09 and its datasets while preserving existing figure files."""
+        self.output.mkdir(parents=True, exist_ok=True)
+        manifest_path = self.output / "figure_manifest.csv"
+        if not manifest_path.is_file():
+            raise FileNotFoundError(
+                "Run the standard publication export once before adding Figure 09."
+            )
+        with TemporaryDirectory(prefix=".synthesis-evolution-stage-", dir=self.output) as name:
+            stage = Path(name)
+            row, _ = self._write_synthesis_evolution(stage, FigureRenderer())
+            previous_limit = csv.field_size_limit()
+            csv.field_size_limit(max(previous_limit, manifest_path.stat().st_size))
+            try:
+                with manifest_path.open(encoding="utf-8", newline="") as stream:
+                    rows = [
+                        current
+                        for current in csv.DictReader(stream)
+                        if current.get("kind") != "synthesis_evolution"
+                    ]
+            finally:
+                csv.field_size_limit(previous_limit)
+            rows.append(row)
+            fields = tuple(dict.fromkeys(field for item in rows for field in item))
+            staged_manifest = stage / manifest_path.name
+            self._write_csv(staged_manifest, fields, rows)
+            self._validate_successful_paths(rows, staged_directory=stage)
+            for filename in (
+                row["filename"],
+                "synthesis_evolution_statistics.csv",
+                "synthesis_candidate_history.csv",
+                manifest_path.name,
+            ):
+                (stage / filename).replace(self.output / filename)
+        self._write_publication_zip()
+        return self.output
 
     def _write_inventory(self, data: PublicationData, discovery: Discovery, output: Path) -> None:
         coverage, inventory, failures = data.inventory_records(discovery)
@@ -1303,7 +1435,7 @@ class PublicationExporter:
         }
 
     def export_all(self) -> Path:
-        """Export the eight figures and complete numerical evidence package."""
+        """Export all publication figures and their numerical evidence package."""
         return self.export_figures()
 
     def export_figures(self) -> Path:
@@ -1318,6 +1450,8 @@ class PublicationExporter:
         expected_names = [figure.filename for figure in figures]
         if len(expected_names) != 8 or len(set(expected_names)) != 8:
             raise ValueError("The publication planner must return exactly eight unique filenames.")
+        synthesis_figure_name = "09_synthesis_evolution.png"
+        expected_png_names = [*expected_names, synthesis_figure_name]
         figure_inputs = {
             figure.filename: (figure, *self._panel_inputs(data, figure)) for figure in figures
         }
@@ -1379,7 +1513,7 @@ class PublicationExporter:
                     **{
                         key: value
                         for key, value in condition.metadata.items()
-                        if key not in {"failed_trials", "terminal_failure_count"}
+                        if key not in {"failed_trials", "terminal_failure_count", "trial_outcomes"}
                     },
                     "successful_executions": condition.metadata["trial_count"]
                     - condition.metadata["terminal_failure_count"],
@@ -1453,15 +1587,19 @@ class PublicationExporter:
 
             if len(analysis_rows) != 8:
                 raise ValueError(f"Expected eight figure rows; generated {len(analysis_rows)}.")
-            self._validate_successful_paths(analysis_rows, staged_directory=stage)
+            synthesis_manifest_row, synthesis_results = self._write_synthesis_evolution(
+                stage, renderer
+            )
+            manifest_rows = [*analysis_rows, synthesis_manifest_row]
+            self._validate_successful_paths(manifest_rows, staged_directory=stage)
             self._write_prompt_environment_statistics(data, discovery, analysis, stage)
             dataset_counts = self._write_reproducibility_dataset(data, discovery, stage)
             condition_target_sets = self._write_condition_statistics(
                 data, discovery, analysis, stage
             )
             manifest_path = stage / "figure_manifest.csv"
-            fields = tuple(dict.fromkeys(field for row in analysis_rows for field in row))
-            self._write_csv(manifest_path, fields, analysis_rows)
+            fields = tuple(dict.fromkeys(field for row in manifest_rows for field in row))
+            self._write_csv(manifest_path, fields, manifest_rows)
             figure_target_sets = {}
             shared_names = {*core_names, full_name, "07_function_families.png"}
             for row in analysis_rows:
@@ -1552,13 +1690,15 @@ class PublicationExporter:
                 "",
                 f"Exported at {datetime.now(UTC).isoformat()}",
                 "",
-                "Exactly eight PNG figures were generated from validated benchmark traces.",
+                "Eight benchmark PNG figures and one synthesis-evolution PNG were generated from saved experiment data.",
                 f"Validated conditions: {len(discovery.eligible)}.",
                 f"Excluded provenance artifacts: {len(discovery.excluded)}.",
                 f"Validated terminally unsuccessful executions: {sum(int(item.metadata['terminal_failure_count']) for item in discovery.eligible)}.",
                 f"Terminal failures with recorded progress: {sum(int(item.metadata['terminally_unsuccessful_with_progress']) for item in discovery.eligible)}.",
                 f"Terminal failures without valid observations: {sum(int(item.metadata['terminally_unsuccessful_without_observations']) for item in discovery.eligible)}.",
                 f"Prompt/environment comparison rows: {prompt_row_count}.",
+                f"Synthesis evolution: {len(synthesis_results['matched_configurations'])} matched configurations across {len(SYNTHESIS_MODELS)} models.",
+                "Figure 09 uses only matched configurations; runs without a successful reference in generations 1–10 remain reported in its coverage statistics.",
                 f"Reusable raw dataset: {dataset_counts['conditions']} conditions, {dataset_counts['trials']} scheduled trials, and {dataset_counts['trace_rows']} recorded observations.",
                 f"Per-condition statistical rows: {condition_row_count}.",
                 "Shared adaptive target arrays are reused by Figures 1, 2, 5 and 8; Figures 6 and 7 share a separate full-suite target set.",
@@ -1583,16 +1723,16 @@ class PublicationExporter:
                 ),
             ]
             (stage / "figure_report.md").write_text("\n".join(report) + "\n", encoding="utf-8")
-            expected = set(expected_names)
+            expected = set(expected_png_names)
             staged_pngs = {path.name for path in stage.glob("*.png")}
             if staged_pngs != expected:
                 raise ValueError(f"Staged figure set differs from plan: {staged_pngs ^ expected}")
-            for filename in expected_names:
+            for filename in expected_png_names:
                 (stage / filename).replace(self.output / filename)
 
-            for row in analysis_rows:
+            for row in manifest_rows:
                 row["path"] = (self.output / row["filename"]).relative_to(self.root).as_posix()
-            self._write_csv(manifest_path, fields, analysis_rows)
+            self._write_csv(manifest_path, fields, manifest_rows)
             for artifact in stage.iterdir():
                 if artifact.is_file():
                     artifact.replace(self.output / artifact.name)
@@ -1610,6 +1750,8 @@ class PublicationExporter:
                     directory.rmdir()
                 except OSError:
                     pass
+
+            self._write_publication_zip()
 
         return self.output
 
@@ -1642,6 +1784,8 @@ class PublicationExporter:
         try:
             with manifest.open(encoding="utf-8", newline="") as stream:
                 for row in csv.DictReader(stream):
+                    if row.get("kind") == "synthesis_evolution":
+                        continue
                     if row["status"] == "exported":
                         image = (root / row["path"]).resolve()
                         if not image.is_file() and manifest.parent.name.startswith(

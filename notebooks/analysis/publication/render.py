@@ -672,6 +672,74 @@ class FigureRenderer:
         )
         return figure
 
+    def build_synthesis_evolution(
+        self,
+        curves: Mapping[float, Mapping[str, Sequence[float | None]]],
+        *,
+        models: Sequence[str],
+    ) -> go.Figure:
+        """Plot the run fraction reaching tenfold synthesis-gap improvement by noise level."""
+        noises = (0.0, 0.2)
+        if any(noise not in curves for noise in noises):
+            raise ValueError("Synthesis evolution requires deterministic and σ=0.2 panels.")
+        if not models or any(model not in curves[noise] for noise in noises for model in models):
+            raise ValueError("Synthesis evolution is missing one or more model curves.")
+
+        titles = ("Deterministic · σ=0", "Stochastic · σ=0.2")
+        labels = tuple(map(_display_name, models))
+        legend_rows = max(
+            1, ceil(sum(40 + len(label) * 8 for label in labels) / (880 - 120))
+        )
+        figure, columns = _figure(
+            titles,
+            columns=2,
+            budget=10,
+            convergence=False,
+            legend_rows=legend_rows,
+            style=self.style,
+        )
+        generations = tuple(range(1, 11))
+        seen = set()
+        for column, noise in enumerate(noises, start=1):
+            for model in models:
+                figure.add_trace(
+                    _series(
+                        model,
+                        np.asarray(generations),
+                        np.asarray(curves[noise][model], dtype=float),
+                        _style(model),
+                        model not in seen,
+                    ),
+                    row=1,
+                    col=column,
+                )
+                seen.add(model)
+
+        figure.layout.annotations[-2].text = "Synthesis generation"
+        figure.layout.annotations[-1].text = "Runs with ≥10× improvement (%)"
+        for column in (1, 2):
+            figure.update_xaxes(
+                type="linear",
+                range=[0.7, 10.3],
+                tickmode="linear",
+                tick0=1,
+                dtick=1,
+                **self.style.axis,
+                row=1,
+                col=column,
+            )
+            figure.update_yaxes(
+                range=[0, 100],
+                dtick=20,
+                tickformat=".0f",
+                ticksuffix="%",
+                showticklabels=True,
+                **self.style.axis,
+                row=1,
+                col=column,
+            )
+        return figure
+
     def build_family_bars(
         self,
         families: Mapping[str, Mapping[str, np.ndarray]],
