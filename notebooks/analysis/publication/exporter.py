@@ -259,17 +259,25 @@ class PublicationExporter:
             "figure": "09_synthesis_evolution",
             "filename": filename,
             "kind": "synthesis_evolution",
-            "purpose": "Matched-model proportion of synthesis runs with a tenfold clean-gap reduction by generation.",
-            "limitation": "Runs without a successful reference candidate in generations 1–10 are excluded from the proportion denominator and listed in coverage counts.",
+            "purpose": "Mean relative clean-gap reduction and percentage of improved synthesis runs by generation, using one matched cohort across all models and both noise conditions.",
+            "limitation": "Only completed ten-generation experiments with at least one successful clean evaluation enter matched comparisons; incomplete, failed, and no-reference runs remain in coverage and generation-history exports.",
             "functions": ";".join(map(str, SYNTHESIS_FUNCTIONS)),
             "budget": "varies as recorded",
             "trial_schedule": "Synthesis runs, generation order follows persisted iteration IDs",
-            "comparison_policy": "Intersection of requested configurations with a successful reference candidate within generations 1–10 for all five LLMs",
+            "comparison_policy": "Intersection of completed ten-generation problem, dimension, information-mode, and scaffold configurations across all five LLMs and both noise coefficients; both metrics use the same runs and denominator",
             "plan_version": "v5",
             "compact_panels": json.dumps(
                 {
-                    "Deterministic · σ=0": SYNTHESIS_FUNCTIONS,
-                    "Stochastic · σ=0.2": SYNTHESIS_FUNCTIONS,
+                    "top_left": {"metric": "mean_reduction", "noise_coefficient": 0.0},
+                    "top_right": {"metric": "mean_reduction", "noise_coefficient": 0.2},
+                    "bottom_left": {
+                        "metric": "improved_run_percent",
+                        "noise_coefficient": 0.0,
+                    },
+                    "bottom_right": {
+                        "metric": "improved_run_percent",
+                        "noise_coefficient": 0.2,
+                    },
                 }
             ),
             "shared_noise_coefficients": "0.0;0.2",
@@ -279,7 +287,7 @@ class PublicationExporter:
             "target_set_ids": "",
             "target_sources_by_function": "",
             "evaluation_budget": "",
-            "target_rule": "First successful candidate gap is the within-run reference; improvement ratio is max(reference, 1e-12)/max(best-so-far, 1e-12); prior best successful gap carries forward after failures.",
+            "target_rule": "First successful clean returned-solution gap is the reference; relative reduction is 100 * (1 - max(best-so-far gap, 1e-12) / max(reference gap, 1e-12)); a run is improved when its floored best-so-far gap is strictly less than its floored reference gap; best successful gap carries forward after failures, and both metrics are zero before first success.",
             "axis_scaling": json.dumps({"range_percent": [0, 100], "tick_percent": 20}),
             "sources": json.dumps(
                 {
@@ -287,6 +295,11 @@ class PublicationExporter:
                     "statistics_csv": stats_path.name,
                     "candidate_history_csv": history_path.name,
                     "matched_configuration_count": len(results["matched_configurations"]),
+                    "matched_configurations": results["matched_configurations"],
+                    "matched_configurations_by_noise": {
+                        f"sigma_{noise:g}": len(results["matched_configurations"])
+                        for noise in SYNTHESIS_NOISES
+                    },
                     "model_ids": SYNTHESIS_MODELS,
                 },
                 sort_keys=True,
@@ -1697,8 +1710,8 @@ class PublicationExporter:
                 f"Terminal failures with recorded progress: {sum(int(item.metadata['terminally_unsuccessful_with_progress']) for item in discovery.eligible)}.",
                 f"Terminal failures without valid observations: {sum(int(item.metadata['terminally_unsuccessful_without_observations']) for item in discovery.eligible)}.",
                 f"Prompt/environment comparison rows: {prompt_row_count}.",
-                f"Synthesis evolution: {len(synthesis_results['matched_configurations'])} matched configurations across {len(SYNTHESIS_MODELS)} models.",
-                "Figure 09 uses only matched configurations; runs without a successful reference in generations 1–10 remain reported in its coverage statistics.",
+                f"Synthesis evolution: {len(synthesis_results['matched_configurations'])} completed ten-generation matched configurations across {len(SYNTHESIS_MODELS)} models.",
+                "Figure 09 shows mean relative clean-gap reduction and the percentage of improved synthesis runs; both rows use the same configurations matched across all five models and both noise conditions. Incomplete, failed, and no-reference runs remain reported in its coverage and generation-history exports.",
                 f"Reusable raw dataset: {dataset_counts['conditions']} conditions, {dataset_counts['trials']} scheduled trials, and {dataset_counts['trace_rows']} recorded observations.",
                 f"Per-condition statistical rows: {condition_row_count}.",
                 "Shared adaptive target arrays are reused by Figures 1, 2, 5 and 8; Figures 6 and 7 share a separate full-suite target set.",
