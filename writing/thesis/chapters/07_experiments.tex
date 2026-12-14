@@ -489,89 +489,120 @@ high-noise attainment curves.
 
 \FloatBarrier
 
-\subsection{Influence of Prompt Design}
+\subsection{Effectiveness of Prompt Design}
 
-Table~\ref{tab:experiment_prompts} compares the performance of the
-selected optimizers across prompt scaffolds and information modes at
-$\sigma=0.2$ and $D \in \{10,50\}$. The final ECDF attainment is
-averaged across functions within each dimension, with equal weighting
-of both dimensions. Shared ECDF targets are used for each
-function--dimension pair across all compared configurations.
+The prompt design investigation examines whether additional instructions
+improve the performance of the synthesized optimizers and whether their
+effectiveness depends on the information provided in the initial task
+description. Table~\ref{tab:experiment_prompts} presents the final ECDF
+attainment at $\sigma=0.2$ separately for $D=10$ and $D=50$.
+Within each dimension, attainment is averaged equally across the
+matched functions using shared function--dimension-specific accuracy
+targets.
 
 \begin{table}[!htbp]
     \centering
     \caption[Prompt design comparison]{Final ECDF attainment (\%)
-    across prompt scaffolds and information modes at
-    $D \in \{10,50\}$ and $\sigma=0.2$.}
+    across prompt scaffolds and information modes at $\sigma=0.2$,
+    separated by problem dimension.}
     \label{tab:experiment_prompts}
     \small
     \setlength{\tabcolsep}{4pt}
+    \renewcommand{\arraystretch}{1.1}
+
     \begin{tabularx}{\textwidth}{
-        >{\raggedright\arraybackslash}X r r r r r r r r}
+        @{} >{\raggedright\arraybackslash}X r r r r r r r r @{}}
         \toprule
+        \multicolumn{9}{c}{\textbf{(a) $D=10$}} \\
+        \midrule
         & \multicolumn{4}{c}{Explicit}
         & \multicolumn{4}{c}{Implicit} \\
         \cmidrule(lr){2-5}\cmidrule(lr){6-9}
         Model & B & T & V & G & B & T & V & G \\
         \midrule
         Qwen 14B
-            & 22.9 & 46.0 & 31.1 & 37.8
-            & 42.7 & 48.8 & \textbf{56.8} & 47.5 \\
+            & 19.9 & 48.9 & 37.1 & 47.0
+            & 57.0 & 62.8 & \textbf{64.1} & 49.5 \\
         Qwen 32B
-            & 39.1 & 49.1 & 40.9 & \textbf{51.5}
-            & 37.6 & 45.6 & 35.3 & 42.5 \\
+            & 51.2 & 51.3 & \textbf{60.8} & 60.3
+            & 49.2 & 60.4 & 39.2 & 48.2 \\
         Qwen3
-            & 55.1 & 45.9 & 48.7 & 54.0
-            & 53.7 & 54.5 & \textbf{63.9} & 51.4 \\
+            & 61.8 & 48.5 & 58.3 & 57.5
+            & 55.8 & 58.6 & \textbf{69.1} & 53.9 \\
         Luna
-            & 81.1 & -- & 87.0 & --
-            & \textbf{87.4} & -- & 85.0 & -- \\
+            & 85.0 & -- & 89.9 & --
+            & \textbf{95.6} & -- & 83.6 & -- \\
         Claude
-            & 98.1 & -- & 95.4 & --
-            & 97.2 & -- & \textbf{98.6} & -- \\
+            & 97.8 & -- & \textbf{98.1} & --
+            & \textbf{98.1} & -- & 98.0 & -- \\
+        \bottomrule
+
+        \addlinespace[8pt]
+
+        \toprule
+        \multicolumn{9}{c}{\textbf{(b) $D=50$}} \\
+        \midrule
+        & \multicolumn{4}{c}{Explicit}
+        & \multicolumn{4}{c}{Implicit} \\
+        \cmidrule(lr){2-5}\cmidrule(lr){6-9}
+        Model & B & T & V & G & B & T & V & G \\
+        \midrule
+        Qwen 14B
+            & 25.9 & 43.2 & 25.2 & 28.6
+            & 28.4 & 34.8 & \textbf{49.5} & 45.4 \\
+        Qwen 32B
+            & 27.1 & \textbf{46.8} & 21.0 & 42.7
+            & 26.0 & 30.7 & 31.4 & 36.8 \\
+        Qwen3
+            & 48.5 & 43.4 & 39.1 & 50.6
+            & 51.6 & 50.3 & \textbf{58.6} & 48.9 \\
+        Luna
+            & 77.2 & -- & 84.0 & --
+            & 79.1 & -- & \textbf{86.5} & -- \\
+        Claude
+            & 98.4 & -- & 92.8 & --
+            & 96.3 & -- & \textbf{99.2} & -- \\
         \bottomrule
     \end{tabularx}
+
     \vspace{4pt}
     \parbox{\textwidth}{\footnotesize
         B: Baseline; T: Thinking; V: Vectorization; G: Guided.
-        Bold values indicate the highest attainment within each model.
-        Dashes denote scaffolds not investigated.
+        Bold values indicate the highest attainment within each model
+        and dimension. Dashes denote scaffolds not investigated.
         Claude uses $f_1$, $f_8$, and $f_{11}$ at $D=10$,
         and $f_1$ and $f_8$ at $D=50$.
         All other models cover the five selected functions at both
         dimensions.}
 \end{table}
 
-The results show that additional scaffolding is not consistently
-beneficial across language models. Under Explicit mode, Thinking
-improves attainment for Qwen 14B from 22.9\% to 46.0\%, while Guided
-produces the highest attainment for Qwen 32B at 51.5\%.
-Qwen3-Coder-Next performs best with Baseline in Explicit mode,
-but reaches its highest overall attainment of 63.9\% with
-Vectorization in Implicit mode.
+Additional scaffolding is particularly beneficial for Qwen 14B.
+In Explicit mode, Thinking increases attainment from 19.9\% to
+48.9\% at $D=10$ and from 25.9\% to 43.2\% at $D=50$.
+For Qwen 32B, however, the effectiveness of Vectorization changes
+with dimensionality. It improves attainment over Baseline at
+$D=10$ (60.8\% compared with 51.2\%) but performs worse at
+$D=50$ (21.0\% compared with 27.1\%). Thinking instead achieves
+the highest attainment for this model at $D=50$.
 
-The performance associated with a scaffold also varies with
-dimensionality. For Qwen 32B, Explicit Vectorization achieves
-60.8\% at $D=10$ but 21.0\% at $D=50$. At the latter dimension,
-Thinking achieves 46.8\%, making it the strongest Explicit scaffold
-for this model.
+The information mode also influences the effectiveness of
+individual scaffolds. For Qwen3-Coder-Next, Vectorization performs
+worse than Baseline in Explicit mode at both dimensions, yet
+produces the highest attainment in Implicit mode, reaching
+69.1\% at $D=10$ and 58.6\% at $D=50$. A similar dependence on
+information mode is observed for Qwen 14B, whose strongest
+configuration at both dimensions is Implicit Vectorization.
 
-The comparison between information modes reveals a similar
-dependence on the model and scaffold. For Qwen 14B, Implicit mode
-improves attainment across all four scaffolds, with the largest
-difference observed for Vectorization, from 31.1\% to 56.8\%.
-In contrast, Qwen 32B achieves higher attainment in Explicit mode
-across all four scaffolds. Luna benefits from Implicit mode with
-Baseline but not with Vectorization, while Claude achieves similar
-attainment across the investigated configurations.
+For Luna, Vectorization improves upon Explicit Baseline at both
+dimensions. Under Implicit mode, however, it reduces attainment
+at $D=10$ and improves it at $D=50$. Claude shows no consistent
+advantage from additional vectorization instructions over Baseline.
 
-These findings suggest that neither additional scaffolding nor
-initial noise disclosure is universally beneficial. The information
-mode comparison concerns the initial task description, since
-subsequent synthesis feedback may reveal the stochastic nature of
-the objective. Moreover, the results describe the selected champions
-rather than establishing causal effects across independent
-synthesis runs.
+The results indicate that additional prompt guidance can improve
+optimizer performance, but its effectiveness depends on the
+language model, problem dimension, and information mode.
+No single prompt configuration consistently outperforms the
+alternatives across the investigated conditions.
 
 \FloatBarrier
 
@@ -632,20 +663,214 @@ complete suite.
 
 \FloatBarrier
 
-% \subsection{Summary of Findings}
+\subsection{Performance Evolution During Synthesis}
+\label{sec:experiment_synthesis_evolution}
 
-% The experiments show that LLaMEA can synthesize continuous optimizers that
-% make competitive search progress on unseen instances under stochastic
-% evaluation. In particular, Luna and Claude attain more targets than the
-% classical references at $\sigma=1$ and $2$ on the five selected functions.
-% This advantage does not persist at $\sigma=10$, and higher dimensions
-% generally reduce final attainment under the fixed evaluation budget.
+The preceding investigations assess the selected optimizers on independent
+benchmark instances. Figure~\ref{fig:experiment_synthesis_evolution} instead
+examines how their performance develops during synthesis. The comparison uses
+matched configurations of all five language models on Sphere, Rosenbrock,
+and Discus at $D\in\{10,50\}$, with both information modes and the Baseline
+and Vectorization scaffolds.
 
-% Neither additional prompt guidance nor explicit information about noise
-% consistently improves the selected programs. The full-suite investigation
-% also shows that strong results on individual landscapes need not translate
-% into superior aggregate performance. The findings support LLM-based synthesis
-% for specified noisy optimization problems, but do not establish the general
-% superiority of generated optimizers. Reliable solution return, variability
-% across synthesis runs, and robustness of a fixed generated optimizer to
-% changing conditions remain separate questions.
+Since optimality gaps differ substantially in scale across functions, each
+synthesis run is assessed relative to its first successfully evaluated
+candidate. At each generation, the smallest clean returned-solution gap
+obtained so far is compared with this reference. A tenfold improvement is
+recorded when the ratio of the reference gap to the best-so-far gap reaches
+at least ten. Both gaps are floored at $10^{-12}$ for this calculation.
+Failed candidate evaluations do not replace the best successful gap.
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=\textwidth,height=0.65\textheight,keepaspectratio]{images/experiments/09_synthesis_evolution.png}
+    \caption[Synthesis performance evolution]{Percentage of synthesis runs
+    achieving at least a tenfold reduction in the clean optimality gap
+    relative to the first successfully evaluated candidate, for deterministic
+    ($\sigma=0$) and stochastic ($\sigma=0.2$) evaluation. Each curve
+    represents 24 matched configurations. Three Claude runs in the noisy
+    setting contain fewer than ten recorded generations; their last
+    best-so-far gaps are carried forward.}
+    \label{fig:experiment_synthesis_evolution}
+\end{figure}
+
+Under deterministic evaluation, 50.0\% of the Qwen 14B runs and
+45.8\% of the Qwen 32B and Qwen3-Coder-Next runs achieve a tenfold
+improvement by the tenth generation. Under stochastic evaluation,
+Qwen3-Coder-Next reaches 45.8\%, followed by Qwen 32B at 41.7\%
+and Qwen 14B at 33.3\%. Luna and Claude exhibit fewer improvements
+of this magnitude, with final attainment of 12.5\% and 16.7\%,
+respectively, under noise.
+
+The difference partly reflects the accuracy of the initial successful
+candidates. Without noise, both Luna and Claude already reach a gap at or
+below $10^{-12}$ in 18 of their 24 runs. These runs cannot achieve a further
+tenfold reduction under the adopted numerical floor. A smaller improvement
+percentage therefore does not necessarily indicate poorer optimization
+performance. The curves show the extent to which subsequent synthesis
+generations improve upon the initial successful candidate on the synthesis
+instance, rather than improvement on unseen benchmark instances.
+
+\FloatBarrier
+
+\subsection{Analysis of Generated Optimization Strategies}
+\label{sec:experiment_generated_strategies}
+
+The benchmark results show considerable differences between the generated
+optimizers, even under identical experimental conditions. To examine the
+mechanisms underlying these differences, the source code of five selected
+champions is inspected together with the corresponding synthesis histories
+and benchmark results. All cases use $D=10$ and the Explicit Baseline
+configuration. The following excerpts retain the relevant generated code;
+indentation is adjusted for presentation and omitted statements are marked
+where necessary.
+
+\paragraph{Allocation of repeated evaluations.}
+On Rosenbrock at $\sigma=2$, both the Luna and Claude champions employ
+covariance-adaptive search. Their main difference in noise handling lies
+in the allocation of repeated objective evaluations. Luna's first
+synthesis candidate estimates each population member's fitness from two
+observations. The selected candidate extends this approach through staged
+resampling, as shown in Listing~\ref{lst:experiment_staged_resampling}.
+
+\begin{lstlisting}[language=Python,
+    basicstyle=\ttfamily\footnotesize,columns=fullflexible,
+    keepspaces=true,breaklines=true,showstringspaces=false,
+    caption={Staged resampling in the Luna champion on Rosenbrock (experiment 7531, generation 10; lines 128--146).},
+    label={lst:experiment_staged_resampling}]
+for i in range(lam):
+    for _ in range(2):
+        sums[i] += evaluate(candidates[i])
+        counts[i] += 1
+
+values = sums / np.maximum(counts, 1)
+for i in np.argsort(values)[:10]:
+    for _ in range(2):
+        sums[i] += evaluate(candidates[i])
+        counts[i] += 1
+    values[i] = sums[i] / counts[i]
+
+for i in np.argsort(values)[:4]:
+    for _ in range(3):
+        sums[i] += evaluate(candidates[i])
+        counts[i] += 1
+    values[i] = sums[i] / counts[i]
+
+order = np.argsort(values)
+\end{lstlisting}
+
+
+Each of the 20 population members receives two initial evaluations. The
+ten candidates with the lowest estimated objective values receive two
+additional evaluations, after which the four best-ranked candidates receive
+three more. The sample means are updated before each subsequent ranking.
+This concentrates the evaluation effort on promising points rather than
+allocating an equal number of observations to the entire population.
+A separate budget of approximately one eighth of the total is reserved
+for reassessing archived solutions.
+
+Claude's champion (experiment~7711, generation~2) instead ranks population
+members using single observations, with a penalty for boundary violations.
+Repeated evaluations are concentrated on the updated search mean and the
+best solution found so far. The final median best-so-far clean gaps are
+10.77 for Luna and $5.41\times10^3$ for Claude. The different resampling
+strategies offer a plausible explanation for part of this difference,
+although other differences in the implementations, including population
+size and restart behavior, prevent attributing the result to resampling alone.
+
+\paragraph{Exploration and selection on multimodal landscapes.}
+On Gallagher at $\sigma=0.2$, Luna's selected candidate adds a space-filling
+screening stage before beginning its covariance-adaptive searches. The
+first synthesis candidate instead starts its searches from random points
+or the incumbent. In the champion, the screened points are ranked by their
+estimated objective values, and promising points are reassessed. Up to 32
+restart points are then selected subject to a minimum spatial separation,
+as shown in Listing~\ref{lst:experiment_restart_seeds}.
+
+\begin{lstlisting}[language=Python,
+    basicstyle=\ttfamily\footnotesize,columns=fullflexible,
+    keepspaces=true,breaklines=true,showstringspaces=false,
+    caption={Selection of spatially separated restart points in the Luna champion on Gallagher (experiment 7317, generation 7; lines 82--88).},
+    label={lst:experiment_restart_seeds}]
+screening.sort(key=lambda item: item[0])
+seeds = []
+for _, x in screening:
+    if all(np.linalg.norm((x - z) / width) > 0.065 for z in seeds):
+        seeds.append(x.copy())
+    if len(seeds) >= 32:
+        break
+\end{lstlisting}
+
+
+The separation criterion discourages local searches from starting repeatedly
+in the same region of the search space. In contrast, the Qwen3-Coder-Next
+champion uses differential evolution with repeated evaluations and
+variance-aware selection. Its replacement criterion uses an approximate
+one-sided normal test to compare the estimated objective values of a trial
+vector and its parent (Listing~\ref{lst:experiment_statistical_selection}).
+
+\begin{lstlisting}[language=Python,
+    basicstyle=\ttfamily\footnotesize,columns=fullflexible,
+    keepspaces=true,breaklines=true,showstringspaces=false,
+    caption={Statistical replacement criterion in the Qwen3-Coder-Next champion on Gallagher (experiment 7219, generation 3; lines 45--52).},
+    label={lst:experiment_statistical_selection}]
+# One-sided z-test for y_new < y_old
+diff_mean = y_new_mean - y_old_mean
+diff_var = y_new_var / k_new + y_old_var / k_old
+if diff_var <= 0:
+    return True
+z = diff_mean / np.sqrt(diff_var)
+p_val = self._normal_cdf(z)
+return p_val < alpha
+\end{lstlisting}
+
+
+The criterion accounts for the estimated variance and sample count of
+both solutions. When the estimated variance of their difference is
+nonpositive, the implementation accepts the replacement unconditionally.
+The test therefore acts as a heuristic selection rule rather than a
+formal guarantee of statistical significance.
+
+On the independent benchmark, Luna reaches a final median best-so-far
+gap of approximately $1.9\times10^{-9}$, whereas Qwen3-Coder-Next retains
+a gap of 3.04. The two programs illustrate different approaches to noisy
+multimodal optimization: one distributes local searches across promising
+regions, while the other incorporates uncertainty into population-based
+selection.
+
+\paragraph{Execution reliability.}
+The Luna champion on Rastrigin at $\sigma=0.2$ achieves a final median
+best-so-far gap of $1.68\times10^{-2}$, despite timing out in all 20
+benchmark trials. Inspection of the restart logic reveals a possible
+explanation. Listing~\ref{lst:experiment_restart_defect} shows the
+relevant control flow.
+
+\begin{lstlisting}[language=Python,
+    basicstyle=\ttfamily\footnotesize,columns=fullflexible,
+    keepspaces=true,breaklines=true,showstringspaces=false,
+    caption={Budget-related restart defect in the Luna champion on Rastrigin (experiment 7315, generation 5; abridged from lines 52--210).},
+    label={lst:experiment_restart_defect}]
+while evaluations < search_limit:
+    lam = min(12 * (2 ** min(restart_number, 4)), 192)
+    # ... restart initialization omitted ...
+    while evaluations < search_limit and not restart_requested:
+        if search_limit - evaluations < lam:
+            break
+        # ... population search omitted ...
+    restart_number += 1
+\end{lstlisting}
+
+
+If the remaining search budget is smaller than the population size, the
+inner loop exits without performing further objective evaluations. The
+outer loop nevertheless continues because its stopping condition depends
+only on the evaluation count. Moreover, the population size is
+nondecreasing across restarts. The algorithm can therefore remain in the
+outer loop indefinitely instead of proceeding to its final reassessment
+stage. All benchmark trials time out between 99,341 and 99,497 objective
+evaluations, consistent with this defect under the search limit of 99,500.
+This example illustrates why the accuracy of evaluated points does not
+necessarily imply that a generated optimizer can return a solution
+reliably.
+
+\FloatBarrier
