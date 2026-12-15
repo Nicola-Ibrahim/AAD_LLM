@@ -33,6 +33,7 @@ from notebooks.analysis.publication.plan import (
 from notebooks.analysis.publication.render import FigureRenderer
 from notebooks.analysis.publication.synthesis_evolution import (
     CANDIDATE_HISTORY_FIELDS,
+    SYNTHESIS_ACCURACY_TARGETS,
     SYNTHESIS_FUNCTIONS,
     SYNTHESIS_MODELS,
     SYNTHESIS_NOISES,
@@ -259,35 +260,29 @@ class PublicationExporter:
             "figure": "09_synthesis_evolution",
             "filename": filename,
             "kind": "synthesis_evolution",
-            "purpose": "Mean relative clean-gap reduction and percentage of improved synthesis runs by generation, using one matched cohort across all models and both noise conditions.",
-            "limitation": "Only completed ten-generation experiments with at least one successful clean evaluation enter matched comparisons; incomplete, failed, and no-reference runs remain in coverage and generation-history exports.",
-            "functions": ";".join(map(str, SYNTHESIS_FUNCTIONS)),
+            "purpose": "Percentage of experiment–accuracy-target pairs attained by the best-so-far synthesis candidate at each generation.",
+            "limitation": "Only completed ten-generation configurations shared across all five LLMs and both noise conditions enter the figure; completed experiments without a successful candidate remain in the matched denominator and contribute zero attainment until success.",
+            "functions": ";".join(
+                map(str, sorted({config[0] for config in results["matched_configurations"]}))
+            ),
             "budget": "varies as recorded",
             "trial_schedule": "Synthesis runs, generation order follows persisted iteration IDs",
-            "comparison_policy": "Intersection of completed ten-generation problem, dimension, information-mode, and scaffold configurations across all five LLMs and both noise coefficients; both metrics use the same runs and denominator",
+            "comparison_policy": "Intersection of completed ten-generation problem, dimension, information-mode, and scaffold configurations across all five LLMs and both noise coefficients; each panel uses the same fixed 51 accuracy targets and its matched runs",
             "plan_version": "v5",
             "compact_panels": json.dumps(
                 {
-                    "top_left": {"metric": "mean_reduction", "noise_coefficient": 0.0},
-                    "top_right": {"metric": "mean_reduction", "noise_coefficient": 0.2},
-                    "bottom_left": {
-                        "metric": "improved_run_percent",
-                        "noise_coefficient": 0.0,
-                    },
-                    "bottom_right": {
-                        "metric": "improved_run_percent",
-                        "noise_coefficient": 0.2,
-                    },
+                    "(a) Deterministic — σ = 0": {"noise_coefficient": 0.0},
+                    "(b) Stochastic — σ = 0.2": {"noise_coefficient": 0.2},
                 }
             ),
             "shared_noise_coefficients": "0.0;0.2",
             "model_coverage_by_panel": json.dumps(coverage_by_noise, sort_keys=True),
             "aggregate_groups": "",
-            "targets": "",
-            "target_set_ids": "",
+            "targets": json.dumps(SYNTHESIS_ACCURACY_TARGETS, separators=(",", ":")),
+            "target_set_ids": "fixed-logspace-1e-8-to-1e2-n51",
             "target_sources_by_function": "",
             "evaluation_budget": "",
-            "target_rule": "First successful clean returned-solution gap is the reference; relative reduction is 100 * (1 - max(best-so-far gap, 1e-12) / max(reference gap, 1e-12)); a run is improved when its floored best-so-far gap is strictly less than its floored reference gap; best successful gap carries forward after failures, and both metrics are zero before first success.",
+            "target_rule": "Use 51 fixed log-spaced targets from 1e-8 to 1e2, inclusive, shared across every function, dimension, model, and noise condition. A matched experiment-target pair is attained when the best-so-far finite clean returned-solution gap is <= the target. No initial-candidate normalization, gap floor, or adaptive target construction is used. Failed candidates retain the prior best gap; runs with no successful candidates contribute zero attainment.",
             "axis_scaling": json.dumps({"range_percent": [0, 100], "tick_percent": 20}),
             "sources": json.dumps(
                 {
@@ -296,6 +291,8 @@ class PublicationExporter:
                     "candidate_history_csv": history_path.name,
                     "matched_configuration_count": len(results["matched_configurations"]),
                     "matched_configurations": results["matched_configurations"],
+                    "matched_experiment_ids": results["matched_experiment_ids"],
+                    "requested_functions": SYNTHESIS_FUNCTIONS,
                     "matched_configurations_by_noise": {
                         f"sigma_{noise:g}": len(results["matched_configurations"])
                         for noise in SYNTHESIS_NOISES
@@ -1711,7 +1708,7 @@ class PublicationExporter:
                 f"Terminal failures without valid observations: {sum(int(item.metadata['terminally_unsuccessful_without_observations']) for item in discovery.eligible)}.",
                 f"Prompt/environment comparison rows: {prompt_row_count}.",
                 f"Synthesis evolution: {len(synthesis_results['matched_configurations'])} completed ten-generation matched configurations across {len(SYNTHESIS_MODELS)} models.",
-                "Figure 09 shows mean relative clean-gap reduction and the percentage of improved synthesis runs; both rows use the same configurations matched across all five models and both noise conditions. Incomplete, failed, and no-reference runs remain reported in its coverage and generation-history exports.",
+                "Figure 09 shows fixed-accuracy target attainment by generation using one shared 51-target logarithmic grid; completed ten-generation configurations are matched across all five models and both noise conditions, and completed runs without a successful candidate contribute zero until success.",
                 f"Reusable raw dataset: {dataset_counts['conditions']} conditions, {dataset_counts['trials']} scheduled trials, and {dataset_counts['trace_rows']} recorded observations.",
                 f"Per-condition statistical rows: {condition_row_count}.",
                 "Shared adaptive target arrays are reused by Figures 1, 2, 5 and 8; Figures 6 and 7 share a separate full-suite target set.",

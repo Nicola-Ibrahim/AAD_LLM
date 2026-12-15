@@ -1,5 +1,6 @@
 """Read and summarize saved LLaMEA generation histories for publication."""
 
+import json
 import math
 import sqlite3
 from collections import Counter, defaultdict
@@ -9,6 +10,8 @@ from pathlib import Path
 import numpy as np
 from notebooks.analysis.publication.plan import CORE_MODELS, model_display_name
 
+from benchmark.domain.services.ecdf import EcdfConvergenceEngine
+
 SYNTHESIS_MODELS = (*CORE_MODELS, "anthropic.claude-sonnet-5-5")
 SYNTHESIS_FUNCTIONS = (1, 8, 11, 15, 21)
 SYNTHESIS_DIMENSIONS = (10, 50)
@@ -16,7 +19,7 @@ SYNTHESIS_NOISES = (0.0, 0.2)
 SYNTHESIS_MODES = ("explicit", "implicit")
 SYNTHESIS_SCAFFOLDS = ("baseline", "vectorization")
 SYNTHESIS_GENERATIONS = tuple(range(1, 11))
-IMPROVEMENT_FLOOR = 1e-12
+SYNTHESIS_ACCURACY_TARGETS = tuple(map(float, np.logspace(-8, 2, 51)))
 
 CANDIDATE_HISTORY_FIELDS = (
     "experiment_id",
@@ -53,21 +56,17 @@ CANDIDATE_HISTORY_FIELDS = (
     "is_matched_configuration",
     "matched_run_count",
     "matched_configuration_count",
-    "reference_generation",
-    "reference_clean_gap",
-    "best_so_far_clean_gap",
-    "relative_gap_reduction_percent",
-    "is_improved_run",
-    "mean_relative_gap_reduction_percent",
-    "median_relative_gap_reduction_percent",
-    "q25_relative_gap_reduction_percent",
-    "q75_relative_gap_reduction_percent",
-    "improved_run_count",
-    "improved_run_percent",
-    "runs_with_initial_gap_at_or_below_floor",
-    "runs_with_best_gap_at_or_below_floor",
-    "champion_generation",
-    "is_champion_generation",
+    "best_so_far_clean_optimality_gap",
+    "fixed_accuracy_targets",
+    "attained_accuracy_target_count",
+    "total_accuracy_target_count",
+    "individual_accuracy_target_attainment_percent",
+    "aggregate_attained_experiment_target_pair_count",
+    "aggregate_total_experiment_target_pair_count",
+    "aggregate_accuracy_target_attainment_percent",
+    "initial_aggregate_accuracy_target_attainment_percent",
+    "final_aggregate_accuracy_target_attainment_percent",
+    "change_in_attainment_percentage_points",
 )
 
 
@@ -142,11 +141,8 @@ def load_synthesis_history(root: Path) -> list[dict]:
 
 
 def analyze_synthesis_history(records: list[dict]) -> dict:
-    """Calculate reduction magnitude and improvement frequency on one shared cohort."""
+    """Calculate fixed-target attainment over completed, fully matched synthesis runs."""
     experiments: dict[int, dict] = {}
-    configurations_by_model_noise: dict[tuple[str, float], set[tuple]] = {
-        (model, noise): set() for model in SYNTHESIS_MODELS for noise in SYNTHESIS_NOISES
-    }
     for record in records:
         config = (
             int(record["problem_id"]),
@@ -156,7 +152,6 @@ def analyze_synthesis_history(records: list[dict]) -> dict:
         )
         model = str(record["model_id"])
         noise = float(record["noise_coefficient"])
-        configurations_by_model_noise[model, noise].add(config)
         experiment = experiments.setdefault(
             int(record["experiment_id"]),
             {
@@ -182,15 +177,6 @@ def analyze_synthesis_history(records: list[dict]) -> dict:
         if record["iteration_id"] is not None:
             experiment["candidates"].append(record)
 
-    empty_cohorts = [
-        (model, noise)
-        for model in SYNTHESIS_MODELS
-        for noise in SYNTHESIS_NOISES
-        if not configurations_by_model_noise[model, noise]
-    ]
-    if empty_cohorts:
-        raise ValueError(f"No synthesis conditions found for model/noise cohorts: {empty_cohorts}")
-
     history_by_experiment = {}
     for experiment in experiments.values():
         candidates = sorted(experiment["candidates"], key=lambda row: row["generation"])
@@ -200,36 +186,14 @@ def analyze_synthesis_history(records: list[dict]) -> dict:
             and experiment["maximum_generations"] == len(SYNTHESIS_GENERATIONS)
             and generations == list(SYNTHESIS_GENERATIONS)
         )
-        successes = [
+        successful_candidates = [
             candidate
             for candidate in candidates
             if candidate["final_clean_optimality_gap"] is not None
             and math.isfinite(float(candidate["final_clean_optimality_gap"]))
         ]
-        reference = successes[0] if successes else None
-        analysis_successes = [
-            candidate for candidate in successes if candidate["generation"] in SYNTHESIS_GENERATIONS
-        ]
-        champion = (
-            min(
-                analysis_successes,
-                key=lambda candidate: (
-                    float(candidate["final_clean_optimality_gap"]),
-                    candidate["generation"],
-                ),
-            )
-            if analysis_successes
-            else None
-        )
-
-        reference_gap = (
-            float(reference["final_clean_optimality_gap"]) if reference is not None else None
-        )
-        reference_generation = int(reference["generation"]) if reference is not None else None
         best_gap = None
         best_gap_by_generation = {}
-        relative_by_generation = {}
-        improved_by_generation = {}
         candidate_rows = []
         for candidate in candidates:
             generation = int(candidate["generation"])
@@ -238,18 +202,11 @@ def analyze_synthesis_history(records: list[dict]) -> dict:
             if succeeded:
                 best_gap = float(gap) if best_gap is None else min(best_gap, float(gap))
             best_gap_by_generation[generation] = best_gap
-
-            if reference_gap is None or generation < reference_generation:
-                reduction = 0.0
-                improved = False
-            else:
-                floored_best = max(float(best_gap), IMPROVEMENT_FLOOR)
-                floored_reference = max(reference_gap, IMPROVEMENT_FLOOR)
-                reduction = 100.0 * (1.0 - floored_best / floored_reference)
-                reduction = float(np.clip(reduction, 0.0, 100.0))
-                improved = floored_best < floored_reference
-            relative_by_generation[generation] = reduction
-            improved_by_generation[generation] = improved
+            attained_count = (
+                sum(best_gap <= target for target in SYNTHESIS_ACCURACY_TARGETS)
+                if best_gap is not None
+                else 0
+            )
             candidate_rows.append(
                 {
                     **{
@@ -273,27 +230,23 @@ def analyze_synthesis_history(records: list[dict]) -> dict:
                     "model": model_display_name(experiment["model_id"]),
                     "is_complete_ten_generation_experiment": is_complete,
                     "generation": generation,
-                    "reference_generation": reference_generation if reference_generation else "",
-                    "reference_clean_gap": reference_gap if reference_gap is not None else "",
-                    "best_so_far_clean_gap": best_gap if best_gap is not None else "",
-                    "relative_gap_reduction_percent": reduction,
-                    "is_improved_run": improved,
                     "candidate_succeeded": succeeded,
                     "is_matched_configuration": False,
                     "matched_run_count": 0,
                     "matched_configuration_count": 0,
-                    "median_relative_gap_reduction_percent": "",
-                    "q25_relative_gap_reduction_percent": "",
-                    "q75_relative_gap_reduction_percent": "",
-                    "mean_relative_gap_reduction_percent": "",
-                    "improved_run_count": 0,
-                    "improved_run_percent": 0.0,
-                    "runs_with_initial_gap_at_or_below_floor": 0,
-                    "runs_with_best_gap_at_or_below_floor": 0,
-                    "champion_generation": int(champion["generation"]) if champion else "",
-                    "is_champion_generation": bool(
-                        champion and generation == int(champion["generation"])
+                    "best_so_far_clean_optimality_gap": best_gap if best_gap is not None else "",
+                    "fixed_accuracy_targets": json.dumps(SYNTHESIS_ACCURACY_TARGETS),
+                    "attained_accuracy_target_count": attained_count,
+                    "total_accuracy_target_count": len(SYNTHESIS_ACCURACY_TARGETS),
+                    "individual_accuracy_target_attainment_percent": (
+                        100.0 * attained_count / len(SYNTHESIS_ACCURACY_TARGETS)
                     ),
+                    "aggregate_attained_experiment_target_pair_count": "",
+                    "aggregate_total_experiment_target_pair_count": "",
+                    "aggregate_accuracy_target_attainment_percent": "",
+                    "initial_aggregate_accuracy_target_attainment_percent": "",
+                    "final_aggregate_accuracy_target_attainment_percent": "",
+                    "change_in_attainment_percentage_points": "",
                     "raw_fitness": candidate["raw_fitness"],
                     "final_clean_optimality_gap": gap,
                     "relative_error": candidate["relative_error"],
@@ -311,24 +264,18 @@ def analyze_synthesis_history(records: list[dict]) -> dict:
                 }
             )
 
-        complete_with_reference = is_complete and reference is not None
         experiment.update(
             candidates=candidates,
             is_complete_ten_generation=is_complete,
-            reference_generation=reference_generation,
-            reference_gap=reference_gap,
-            eligible=complete_with_reference,
-            champion_generation=int(champion["generation"]) if champion else None,
+            successful_candidate_count=len(successful_candidates),
+            eligible=is_complete,
             best_gap_by_generation=best_gap_by_generation,
-            relative_by_generation=relative_by_generation,
-            improved_by_generation=improved_by_generation,
             candidate_history=candidate_rows,
             matched=False,
         )
         history_by_experiment[experiment["experiment_id"]] = candidate_rows
 
-    # A configuration is included only when every model has a complete, successful
-    # run for it at both noise levels. This fixes the denominator across all panels.
+    # Match complete ten-generation configurations across all models and both noises.
     eligible_by_model_noise: dict[tuple[str, float], set[tuple]] = {
         (model, noise): set() for model in SYNTHESIS_MODELS for noise in SYNTHESIS_NOISES
     }
@@ -339,10 +286,7 @@ def analyze_synthesis_history(records: list[dict]) -> dict:
             ].add(experiment["configuration"])
     matched_configurations = set.intersection(*eligible_by_model_noise.values())
     if not matched_configurations:
-        raise ValueError(
-            "The five LLMs have no matched completed ten-generation configurations "
-            "with a successful clean evaluation."
-        )
+        raise ValueError("The five LLMs have no matched completed ten-generation configurations.")
 
     matched_experiment_ids = set()
     runs_by_model_noise: dict[tuple[str, float], list[dict]] = defaultdict(list)
@@ -377,10 +321,17 @@ def analyze_synthesis_history(records: list[dict]) -> dict:
     statistics = []
     curves = {noise: {} for noise in SYNTHESIS_NOISES}
     coverage = {}
+    targets = np.asarray(SYNTHESIS_ACCURACY_TARGETS, dtype=float)
+    target_text = json.dumps(SYNTHESIS_ACCURACY_TARGETS, separators=(",", ":"))
     for noise in SYNTHESIS_NOISES:
         configs_for_noise = matched_configurations
         for model in SYNTHESIS_MODELS:
             runs = runs_by_model_noise[model, noise]
+            if len(runs) != len(configs_for_noise):
+                raise ValueError(
+                    f"Expected one completed run per matched configuration for {model}, σ={noise}; "
+                    f"found {len(runs)} runs for {len(configs_for_noise)} configurations."
+                )
             configured_runs = [
                 experiment
                 for experiment in experiments.values()
@@ -392,50 +343,62 @@ def analyze_synthesis_history(records: list[dict]) -> dict:
                 for experiment in configured_runs
                 if experiment["is_complete_ten_generation"]
             ]
-            reference_runs = [
-                experiment
-                for experiment in complete_runs
-                if experiment["reference_gap"] is not None
-            ]
-            curves_for_model = {
-                "mean_reduction": [],
-                "improved_run_percent": [],
-                "median": [],
-                "q25": [],
-                "q75": [],
-            }
-            champion_counts = Counter(run["champion_generation"] for run in runs)
+            best_gaps = np.asarray(
+                [
+                    [
+                        np.inf
+                        if run["best_gap_by_generation"][generation] is None
+                        else run["best_gap_by_generation"][generation]
+                        for generation in SYNTHESIS_GENERATIONS
+                    ]
+                    for run in runs
+                ],
+                dtype=float,
+            )
+            attainment = 100.0 * EcdfConvergenceEngine._ecdf_from_interpolated(best_gaps, targets)
+            attained_pairs = np.sum(best_gaps[:, :, None] <= targets[None, None, :], axis=(0, 2))
+            pair_denominator = len(runs) * len(targets)
+            if not np.allclose(attainment, 100.0 * attained_pairs / pair_denominator):
+                raise ValueError(
+                    f"Target-attainment counts do not match rates for {model}, σ={noise}."
+                )
+            if np.any(np.diff(attainment) < -1e-10) or np.any(
+                (attainment < 0) | (attainment > 100)
+            ):
+                raise ValueError(
+                    f"Target attainment must be non-decreasing and in 0–100 for {model}, σ={noise}."
+                )
 
-            for generation in SYNTHESIS_GENERATIONS:
-                values = np.asarray(
-                    [run["relative_by_generation"][generation] for run in runs], dtype=float
-                )
-                median = float(np.median(values)) if values.size else None
-                mean = float(np.mean(values)) if values.size else None
-                q25 = float(np.quantile(values, 0.25)) if values.size else None
-                q75 = float(np.quantile(values, 0.75)) if values.size else None
-                improved_count = sum(run["improved_by_generation"][generation] for run in runs)
-                improved_percent = 100.0 * improved_count / len(runs) if runs else None
-                initial_floor_count = sum(run["reference_gap"] <= IMPROVEMENT_FLOOR for run in runs)
-                best_floor_count = sum(
-                    run["best_gap_by_generation"].get(generation) is not None
-                    and run["best_gap_by_generation"][generation] <= IMPROVEMENT_FLOOR
+            first_attainment = float(attainment[0])
+            final_attainment = float(attainment[-1])
+            change_pp = final_attainment - first_attainment
+            matched_ids = [run["experiment_id"] for run in runs]
+            config_ids = [list(config) for config in sorted(matched_configurations)]
+            curves[noise][model] = {"attainment_percent": attainment.tolist()}
+
+            for generation_index, generation in enumerate(SYNTHESIS_GENERATIONS):
+                candidates_at_generation = [
+                    next(
+                        candidate
+                        for candidate in run["candidates"]
+                        if int(candidate["generation"]) == generation
+                    )
                     for run in runs
-                )
-                candidate_failures = sum(
-                    candidate["final_clean_optimality_gap"] is None
-                    or not math.isfinite(float(candidate["final_clean_optimality_gap"]))
+                ]
+                candidate_gaps = {
+                    str(run["experiment_id"]): (
+                        float(candidate["final_clean_optimality_gap"])
+                        if candidate["final_clean_optimality_gap"] is not None
+                        and math.isfinite(float(candidate["final_clean_optimality_gap"]))
+                        else None
+                    )
+                    for run, candidate in zip(runs, candidates_at_generation, strict=True)
+                }
+                best_gaps_by_experiment = {
+                    str(run["experiment_id"]): run["best_gap_by_generation"][generation]
                     for run in runs
-                    for candidate in run["candidates"]
-                    if int(candidate["generation"]) == generation
-                )
-                configured_failures = sum(
-                    candidate["final_clean_optimality_gap"] is None
-                    or not math.isfinite(float(candidate["final_clean_optimality_gap"]))
-                    for run in configured_runs
-                    for candidate in run["candidates"]
-                    if int(candidate["generation"]) == generation
-                )
+                }
+                successful_count = sum(gap is not None for gap in candidate_gaps.values())
                 statistics.append(
                     {
                         "model_id": model,
@@ -443,101 +406,117 @@ def analyze_synthesis_history(records: list[dict]) -> dict:
                         "noise_coefficient": noise,
                         "generation": generation,
                         "requested_configuration_count": requested_configuration_count,
-                        "matched_configuration_count": len(configs_for_noise),
-                        "unmatched_configuration_count": requested_configuration_count
-                        - len(configs_for_noise),
-                        "completed_ten_generation_experiment_count": len(complete_runs),
-                        "completed_ten_generation_runs_with_reference_count": len(reference_runs),
-                        "matched_run_count": len(runs),
                         "configured_experiment_count": len(configured_runs),
-                        "configured_runs_without_reference_count": sum(
-                            run["reference_gap"] is None for run in complete_runs
-                        ),
-                        "configured_incomplete_or_failed_experiment_count": len(configured_runs)
+                        "completed_ten_generation_experiment_count": len(complete_runs),
+                        "incomplete_or_failed_experiment_count": len(configured_runs)
                         - len(complete_runs),
-                        "matched_function_ids": ";".join(map(str, SYNTHESIS_FUNCTIONS)),
-                        "matched_configuration_ids": ";".join(
-                            ":".join(map(str, config)) for config in sorted(matched_configurations)
+                        "matched_configuration_count": len(matched_configurations),
+                        "matched_experiment_count": len(runs),
+                        "matched_runs_without_successful_candidate_count": sum(
+                            run["successful_candidate_count"] == 0 for run in runs
                         ),
-                        "dimensions": ";".join(map(str, SYNTHESIS_DIMENSIONS)),
-                        "information_modes": ";".join(SYNTHESIS_MODES),
-                        "scaffolds": ";".join(SYNTHESIS_SCAFFOLDS),
-                        "generation_order_rule": "1-based rank by persisted iterations.id within each experiment, matching the synthesis repository's ordering",
-                        "eligibility_rule": "experiment status completed, maximum_generations=10, exactly ten recorded generation rows, and at least one finite clean returned-solution gap",
-                        "reference_rule": "First generation with a finite clean returned-solution optimality gap",
-                        "relative_improvement_rule": "100 * (1 - max(best-so-far gap, epsilon) / max(initial gap, epsilon)); zero before first success",
-                        "improved_run_rule": "A synthesis run is improved when max(best-so-far gap, epsilon) is strictly less than max(reference gap, epsilon)",
-                        "matched_cohort_rule": "Intersection of eligible problem, dimension, information mode, and scaffold configurations across all five models and both noise coefficients",
-                        "numerical_floor": IMPROVEMENT_FLOOR,
-                        "mean_relative_gap_reduction_percent": mean if mean is not None else "",
-                        "median_relative_gap_reduction_percent": median
-                        if median is not None
-                        else "",
-                        "q25_relative_gap_reduction_percent": q25 if q25 is not None else "",
-                        "q75_relative_gap_reduction_percent": q75 if q75 is not None else "",
-                        "improved_run_count": improved_count,
-                        "improved_run_percent": improved_percent
-                        if improved_percent is not None
-                        else "",
-                        "runs_with_initial_gap_at_or_below_floor": initial_floor_count,
-                        "runs_with_best_gap_at_or_below_floor": best_floor_count,
-                        "candidate_failure_count": candidate_failures,
-                        "configured_candidate_failure_count": configured_failures,
-                        "champion_runs_reached_at_generation": champion_counts[generation],
+                        "matched_experiment_ids": ";".join(map(str, matched_ids)),
+                        "matched_configuration_ids": json.dumps(config_ids, separators=(",", ":")),
+                        "matched_function_ids": ";".join(
+                            map(str, sorted({config[0] for config in matched_configurations}))
+                        ),
+                        "matched_dimensions": ";".join(
+                            map(str, sorted({config[1] for config in matched_configurations}))
+                        ),
+                        "matched_information_modes": ";".join(
+                            sorted({config[2] for config in matched_configurations})
+                        ),
+                        "matched_scaffolds": ";".join(
+                            sorted({config[3] for config in matched_configurations})
+                        ),
+                        "requested_function_ids": ";".join(map(str, SYNTHESIS_FUNCTIONS)),
+                        "requested_dimensions": ";".join(map(str, SYNTHESIS_DIMENSIONS)),
+                        "requested_information_modes": ";".join(SYNTHESIS_MODES),
+                        "requested_scaffolds": ";".join(SYNTHESIS_SCAFFOLDS),
+                        "fixed_accuracy_targets": target_text,
+                        "candidate_count": len(candidates_at_generation),
+                        "successful_candidate_count": successful_count,
+                        "failed_candidate_count": len(candidates_at_generation) - successful_count,
+                        "candidate_optimality_gaps_by_experiment": json.dumps(
+                            candidate_gaps, separators=(",", ":")
+                        ),
+                        "best_so_far_optimality_gaps_by_experiment": json.dumps(
+                            best_gaps_by_experiment, separators=(",", ":")
+                        ),
+                        "attained_experiment_target_pair_count": int(
+                            attained_pairs[generation_index]
+                        ),
+                        "total_experiment_target_pair_count": pair_denominator,
+                        "accuracy_target_attainment_percent": float(attainment[generation_index]),
+                        "initial_accuracy_target_attainment_percent": first_attainment,
+                        "final_accuracy_target_attainment_percent": final_attainment,
+                        "change_in_attainment_percentage_points": change_pp,
+                        "attainment_rule": "An experiment-target pair is attained when its best-so-far finite clean returned-solution optimality gap is <= the fixed target; a run with no successful candidates contributes zero attained pairs.",
+                        "matched_cohort_rule": "Completed ten-generation problem, dimension, information-mode, and scaffold configurations present for every model at both noise coefficients.",
+                        "generation_order_rule": "1-based rank by persisted iterations.id within each experiment.",
                     }
                 )
-                if median is not None:
-                    for run in runs:
-                        for candidate_row in history_by_experiment[run["experiment_id"]]:
-                            if candidate_row["generation"] == generation:
-                                candidate_row.update(
-                                    matched_run_count=len(runs),
-                                    matched_configuration_count=len(configs_for_noise),
-                                    mean_relative_gap_reduction_percent=mean,
-                                    median_relative_gap_reduction_percent=median,
-                                    q25_relative_gap_reduction_percent=q25,
-                                    q75_relative_gap_reduction_percent=q75,
-                                    improved_run_count=improved_count,
-                                    improved_run_percent=improved_percent,
-                                    runs_with_initial_gap_at_or_below_floor=initial_floor_count,
-                                    runs_with_best_gap_at_or_below_floor=best_floor_count,
-                                )
-                curves_for_model["mean_reduction"].append(mean)
-                curves_for_model["improved_run_percent"].append(improved_percent)
-                curves_for_model["median"].append(median)
-                curves_for_model["q25"].append(q25)
-                curves_for_model["q75"].append(q75)
 
-            for metric_name in ("mean_reduction", "improved_run_percent"):
-                values = np.asarray(curves_for_model[metric_name], dtype=float)
-                if np.any(np.diff(values) < -1e-10):
-                    raise ValueError(
-                        f"{metric_name} must be non-decreasing for {model}, σ={noise}."
+                for run, candidate in zip(runs, candidates_at_generation, strict=True):
+                    row = next(
+                        item
+                        for item in history_by_experiment[run["experiment_id"]]
+                        if item["generation"] == generation
                     )
-                if np.any((values < 0.0) | (values > 100.0)):
-                    raise ValueError(
-                        f"{metric_name} must remain within 0–100 for {model}, σ={noise}."
+                    best = run["best_gap_by_generation"][generation]
+                    attained = sum(best <= target for target in targets) if best is not None else 0
+                    row.update(
+                        is_matched_configuration=True,
+                        matched_run_count=len(runs),
+                        matched_configuration_count=len(matched_configurations),
+                        best_so_far_clean_optimality_gap=best if best is not None else "",
+                        fixed_accuracy_targets=target_text,
+                        attained_accuracy_target_count=attained,
+                        total_accuracy_target_count=len(targets),
+                        individual_accuracy_target_attainment_percent=100.0
+                        * attained
+                        / len(targets),
+                        aggregate_attained_experiment_target_pair_count=int(
+                            attained_pairs[generation_index]
+                        ),
+                        aggregate_total_experiment_target_pair_count=pair_denominator,
+                        aggregate_accuracy_target_attainment_percent=float(
+                            attainment[generation_index]
+                        ),
+                        initial_aggregate_accuracy_target_attainment_percent=first_attainment,
+                        final_aggregate_accuracy_target_attainment_percent=final_attainment,
+                        change_in_attainment_percentage_points=change_pp,
                     )
-
-            curves[noise][model] = curves_for_model
             coverage[model, noise] = {
                 "requested_configurations": requested_configuration_count,
                 "configured_experiments": len(configured_runs),
                 "completed_ten_generation_experiments": len(complete_runs),
-                "completed_ten_generation_runs_with_reference": len(reference_runs),
-                "completed_ten_generation_runs_without_reference": len(complete_runs)
-                - len(reference_runs),
+                "completed_ten_generation_runs_without_successful_candidate": sum(
+                    run["successful_candidate_count"] == 0 for run in complete_runs
+                ),
                 "incomplete_or_failed_experiments": len(configured_runs) - len(complete_runs),
                 "matched_configurations": len(configs_for_noise),
                 "matched_runs": len(runs),
-                "matched_runs_with_initial_gap_at_or_below_floor": sum(
-                    run["reference_gap"] <= IMPROVEMENT_FLOOR for run in runs
-                ),
+                "matched_experiment_ids": [run["experiment_id"] for run in runs],
+                "matched_configuration_ids": [list(config) for config in sorted(configs_for_noise)],
+                "total_experiment_target_pair_count": len(runs) * len(targets),
             }
 
     candidate_history = [row for rows in history_by_experiment.values() for row in rows]
     for row in candidate_history:
         row["is_matched_configuration"] = row["experiment_id"] in matched_experiment_ids
+
+    for model in SYNTHESIS_MODELS:
+        for noise in SYNTHESIS_NOISES:
+            denominators = {
+                row["total_experiment_target_pair_count"]
+                for row in statistics
+                if row["model_id"] == model and row["noise_coefficient"] == noise
+            }
+            if len(denominators) != 1:
+                raise ValueError(
+                    f"Target-attainment denominators vary by generation for {model}, σ={noise}."
+                )
 
     return {
         "statistics": statistics,
@@ -546,4 +525,5 @@ def analyze_synthesis_history(records: list[dict]) -> dict:
         "coverage": coverage,
         "matched_configurations": sorted(matched_configurations),
         "matched_experiment_ids": sorted(matched_experiment_ids),
+        "accuracy_targets": list(SYNTHESIS_ACCURACY_TARGETS),
     }

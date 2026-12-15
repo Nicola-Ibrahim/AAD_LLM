@@ -678,14 +678,14 @@ class FigureRenderer:
         *,
         models: Sequence[str],
     ) -> go.Figure:
-        """Plot mean reduction magnitude and the share of improved synthesis runs."""
+        """Plot fixed-accuracy target attainment across synthesis generations."""
         noises = (0.0, 0.2)
         if any(noise not in curves for noise in noises):
             raise ValueError("Synthesis evolution requires deterministic and σ=0.2 panels.")
         if not models or any(model not in curves[noise] for noise in noises for model in models):
             raise ValueError("Synthesis evolution is missing one or more model curves.")
 
-        titles = ("Deterministic · σ=0", "Stochastic · σ=0.2", "", "")
+        titles = ("Deterministic — σ = 0", "Stochastic — σ = 0.2")
         labels = tuple(map(_display_name, models))
         width = max(620, self.style.panel_width * 2)
         legend_rows = max(1, ceil(sum(40 + len(label) * 8 for label in labels) / (width - 120)))
@@ -699,51 +699,42 @@ class FigureRenderer:
         )
         generations = tuple(range(1, 11))
         seen = set()
-        for row, metric in ((1, "mean_reduction"), (2, "improved_run_percent")):
-            for column, noise in enumerate(noises, start=1):
-                for model in models:
-                    line = _style(model)
-                    series = curves[noise][model]
-                    figure.add_trace(
-                        _series(
-                            model,
-                            np.asarray(generations),
-                            np.asarray(series[metric], dtype=float),
-                            line,
-                            model not in seen,
-                        ),
-                        row=row,
-                        col=column,
-                    )
-                    seen.add(model)
-
+        for column, noise in enumerate(noises, start=1):
+            for model in models:
+                line = _style(model)
+                attainment = np.asarray(curves[noise][model]["attainment_percent"], dtype=float)
+                if attainment.shape != (len(generations),):
+                    raise ValueError(f"Synthesis attainment curve must have ten points: {model}.")
+                figure.add_trace(
+                    _series(model, np.asarray(generations), attainment, line, model not in seen),
+                    row=1,
+                    col=column,
+                )
+                seen.add(model)
         figure.layout.annotations[-2].text = "Synthesis generation"
-        figure.layout.annotations[-1].text = ""
-        figure.update_yaxes(title_text="Mean relative gap reduction (%)", row=1, col=1)
-        figure.update_yaxes(title_text="Improved synthesis runs (%)", row=2, col=1)
-        for row in (1, 2):
-            for column, _noise in enumerate(noises, start=1):
-                figure.update_xaxes(
-                    type="linear",
-                    range=[0.7, 10.3],
-                    tickmode="linear",
-                    tick0=1,
-                    dtick=1,
-                    title_text="",
-                    **self.style.axis,
-                    row=row,
-                    col=column,
-                )
-                figure.update_yaxes(
-                    range=[0, 100],
-                    dtick=20,
-                    tickformat=".0f",
-                    ticksuffix="%",
-                    showticklabels=True,
-                    **self.style.axis,
-                    row=row,
-                    col=column,
-                )
+        figure.layout.annotations[-1].text = "Accuracy target attainment (%)"
+        for column in (1, 2):
+            figure.update_xaxes(
+                type="linear",
+                range=[0.7, 10.3],
+                tickmode="linear",
+                tick0=1,
+                dtick=1,
+                title_text="",
+                **self.style.axis,
+                row=1,
+                col=column,
+            )
+            figure.update_yaxes(
+                range=[0, 100],
+                dtick=20,
+                tickformat=".0f",
+                ticksuffix="%",
+                showticklabels=True,
+                **self.style.axis,
+                row=1,
+                col=column,
+            )
         return figure
 
     def build_family_bars(
