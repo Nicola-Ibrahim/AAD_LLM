@@ -1,63 +1,72 @@
 %-------------------------------------------------------------------------------
-% List of symbols
+% List of symbols used in the optimization and benchmark methodology
 %-------------------------------------------------------------------------------
-
-% This chapter lists the mathematical symbols used throughout the thesis.
 
 \chapter{List of Symbols}\label{chap:symbols}
 
-\begin{flushleft}
-  \rarray{1.3}
-  \begin{longtable}{L{4.0cm}L{10.0cm}}
-    \multicolumn{2}{l}{\textbf{Spaces and Dimensions}} \\
-    $\calX$ & Decision space (feasible region of design variables)\\
-    $\calY$ & Objective space\\
-    $\R^n$ & $n$-dimensional Euclidean space\\
-    $n, D$ & Dimension of the decision space\\
-    $m$ & Number of objectives\\
-    \addlinespace[10pt]
+\begin{longtable}{L{4.2cm}L{9.8cm}}
+    \toprule
+    Symbol & Meaning \\
+    \midrule
+    \endfirsthead
+    \toprule
+    Symbol & Meaning \\
+    \midrule
+    \endhead
 
-    \multicolumn{2}{l}{\textbf{Decisions and Objectives}} \\
-    $\vect{x}$ & Decision vector in the decision space $\calX$\\
-    $\vect{y}$ & Objective vector $\vect{f}(\vect{x})$ in the objective space $\calY$\\
-    $\vect{y}^{\star}$ & User‑specified target objective vector\\
-    $\vect{f}(\vect{x})$ & Vector of objective functions evaluated at $\vect{x}$\\
-    $\mathcal{E}$ & Outcome evaluator (true operator or physical simulator)\\
-    $g_j(\vect{x}), h_k(\vect{x})$ & Inequality and equality constraint functions\\
-    $\preceq$ & Pareto dominance operator\\
-    \addlinespace[10pt]
+    \multicolumn{2}{l}{\textbf{Problem and Objective}} \\
+    $D$ & Dimension of the continuous search space \\
+    $\mathbb{R}^{D}$ & $D$-dimensional real-valued decision space \\
+    $\mathcal{S}$ & Bounded feasible search space \\
+    $\mathrm{lb},\mathrm{ub}$ & Lower and upper search bounds \\
+    $x,x^*$ & Candidate solution and global optimum \\
+    $x_{\mathrm{best}}$ & Solution returned by an optimizer after its search \\
+    $f_{\mathrm{clean}}(x), f^*$ & Clean objective value and its global minimum \\
+    $f_{\mathrm{obs}}(x)$ & Objective value observed by the optimizer \\
+    $\Delta f(x)$ & Absolute clean optimality gap $|f_{\mathrm{clean}}(x)-f^*|$ \\
+    $\mathcal{F}$ & Benchmark function set \\
+    $\mathcal{F}_{\mathrm{core}}$ & Five-function core BBOB set $\{f_1,f_8,f_{11},f_{15},f_{21}\}$ \\
+    \addlinespace[8pt]
 
-    \multicolumn{2}{l}{\textbf{Inverse Modeling and Generation}} \\
-    $q_{\theta}(\vect{x}\mid \vect{y})$ & Learned conditional proposal distribution\\
-    $\widehat{\vect{x}}^{(k)}$ & $k$-th candidate decision predicted by the inverse model\\
-    $K$ & Number of candidate decisions generated (candidate budget)\\
-    $\vect{z}$ & Latent variable in generative models\\
-    $d_z$ & Latent dimensionality\\
-    $p(\vect{z})$ & Prior distribution over latent variables\\
-    $\pi_k, \boldsymbol{\mu}_k, \boldsymbol{\Sigma}_k$ & Parameters of the $k$-th mixture component (MDN)\\
-    $\alpha$ & Dirichlet concentration parameter or PIT rank threshold\\
-    $\theta, \phi$ & Parameters of the proposal and inference models\\
-    $\lambda, \beta$ & Regularization and KL-weighting coefficients\\
-    $\eta$ & Learning rate for parametric models\\
-    $\tau$ & Dynamic Coherence Threshold (safety limit for interpolation)\\
-    $\delta$ & Trust-region radius for bounded optimization\\
-    $\Omega$ & Robust search boundary or regularization functional\\
-    $T, T_x, T_y$ & Normalization maps and bijective transformations\\
-    \addlinespace[10pt]
+    \multicolumn{2}{l}{\textbf{Noise Model}} \\
+    $\sigma$ & Relative noise coefficient controlling the perturbation scale \\
+    $z,z_i$ & Gaussian noise perturbation and its $i$-th realization \\
+    $\sigma_{\mathrm{dynamic}}(x)$ & Point-dependent standard deviation in the final heteroscedastic model \\
+    $s_{\mathrm{landscape}}$ & Mean sampled clean gap used to scale the alternative homoscedastic model \\
+    $\sigma_{\mathrm{hom}}$ & Constant standard deviation in the alternative homoscedastic model; not used in the final evaluation model \\
+    $\sigma_{\mathrm{synth}},\sigma_{\mathrm{eval}}$ & Noise coefficients used during synthesis and independent benchmarking \\
+    $N$ & Number of points sampled to estimate the landscape scale \\
+    $\mathcal{U}(\mathrm{lb},\mathrm{ub})$ & Uniform distribution over the bounded search space \\
+    $\mathcal{N}(\mu,\sigma^2)$ & Gaussian distribution with mean $\mu$ and variance $\sigma^2$ \\
+    \addlinespace[8pt]
 
-    \multicolumn{2}{l}{\textbf{Evaluation and Assessment}} \\
-    $\mathcal{D}$ & Dataset of sampled pairs $(\vect{x}_i,\vect{y}_i)$\\
-    $N$ & Number of samples in the archive\\
-    $\mathcal{L}(\cdot, \cdot), d(\cdot, \cdot)$ & Deployment discrepancy and distance functions\\
-    $\vect{r}^{(k)}$ & Residual vector for the $k$-th candidate ($\widehat{\vect{y}}^{(k)} - \vect{y}^{\star}$)\\
-    $\bar{\vect{r}}$ & Mean residual vector of a candidate cloud\\
-    $s^{(k)}, s_{\min}$ & Individual and best-shot attainment scores\\
-    $\widehat{F}(t)$ & Empirical CDF of scores (Attainment ECDF)\\
-    $\widehat{G}(t)$ & Empirical CDF of PIT ranks (Calibration Curve)\\
-    $z_{i,d}$ & Probability Integral Transform (PIT) value\\
-    $\mathrm{MACE}$ & Mean Absolute Calibration Error (reliability diagnostic)\\
-    $\mathrm{CRPS}$ & Continuous Ranked Probability Score (probabilistic accuracy)\\
-    $\mathrm{MAE}, \mathrm{MD}$ & Accuracy and dispersion components of CRPS\\
-    $\sigma$ & Standard deviation or model-specific bandwidth\\
-  \end{longtable}
-\end{flushleft}
+    \multicolumn{2}{l}{\textbf{Synthesis and Execution}} \\
+    $\mathcal{A}$ & Generated optimization algorithm \\
+    $\mathcal{A}_{\mathrm{parent}},\mathcal{A}_{\mathrm{child}}$ & Retained parent algorithm and newly generated child \\
+    $\Delta f_{\mathrm{parent}},\Delta f_{\mathrm{child}}$ & Clean gaps of their returned solutions \\
+    $S$ & Synthesis selection score $-\Delta f(x_{\mathrm{best}})$; higher is better \\
+    $B_{\mathrm{synth}}$ & Objective-evaluation budget per synthesis candidate \\
+    $B_{\mathrm{eval}}$ & Objective-evaluation budget per independent benchmark trial \\
+    $N_{\mathrm{eval}}$ & Number of objective evaluations made by an optimizer \\
+    $T_{\mathrm{exec}}$ & Maximum execution time allowed for one generated candidate \\
+    $K_{\mathrm{fail}}$ & Configured number of failures that triggers termination of a synthesis run \\
+    $E,I$ & Explicit and Implicit environment-information modes \\
+    $B,T,V,G$ & Baseline, Thinking, Vectorization, and Guided prompt scaffolds \\
+    \addlinespace[8pt]
+
+    \multicolumn{2}{l}{\textbf{Benchmark Performance and Attainment}} \\
+    $r$ & Benchmark trial identity \\
+    $n_r$ & Number of objective evaluations recorded in trial $r$ \\
+    $x_{r,j}$ & Point queried at evaluation $j$ in trial $r$ \\
+    $g_r(b)$ & Best clean optimality gap found in trial $r$ within $b$ evaluations \\
+    $\tau$ & Clean optimality-gap target \\
+    $T_{r,\tau}$ & First evaluation count at which trial $r$ reaches target $\tau$ \\
+    $\mathcal{R},\mathcal{T}$ & Trial set and shared target set in an attainment comparison \\
+    $\mathbf{1}\{\cdot\}$ & Indicator equal to one when its condition holds and zero otherwise \\
+    $\widehat{F}_{\mathcal{R},\mathcal{T}}(b)$ & Fraction of trial--target pairs attained within $b$ evaluations \\
+    $\widehat{F}(\mathcal{A})$ & Estimated mean anytime performance (AOCC) of algorithm $\mathcal{A}$ in the LLaMEA background formulation \\
+    $m$ & Optimization method or generated model being compared \\
+    $E_{m,\mathcal{F}}(b)$ & Equal-function mean attainment for method $m$ over function set $\mathcal{F}$ at evaluation count $b$ \\
+    $b$ & Objective-evaluation count used to report convergence or attainment \\
+    \bottomrule
+\end{longtable}
