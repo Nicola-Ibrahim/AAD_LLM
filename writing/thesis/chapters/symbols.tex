@@ -13,21 +13,68 @@
     Symbol & Meaning \\
     \midrule
     \endhead
+    \multicolumn{2}{l}{\textbf{Problem and objective}} \\
     $x, x^*$ & Candidate solution and global optimum \\
-    $D$ & Dimension of the continuous search space \\
-    $\mathrm{lb},\mathrm{ub}$ & Lower and upper search bounds \\
-    $f_{\mathrm{clean}}(x), f^*$ & Clean objective value and its global minimum \\
-    $f_{\mathrm{obs}}(x)$ & Objective value observed by the optimizer \\
-    $\sigma$ & Relative noise intensity \\
-    $\sigma_{\mathrm{synth}},\sigma_{\mathrm{eval}}$ & Noise intensities during synthesis and independent evaluation \\
-    $s_{\mathrm{landscape}}$ & Mean clean optimality gap used to calibrate the alternative constant-noise model \\
-    $\sigma_{\mathrm{hom}}$ & Standard deviation of the alternative constant-noise model \\
-    $B_{\mathrm{eval}}$ & Objective-evaluation budget in independent benchmarking \\
-    $n_r$ & Number of actual objective evaluations in benchmark trial $r$ \\
+    $D, \mathbb{R}^D$ & Search-space dimension and $D$-dimensional real space \\
+    $\mathcal{S}$ & Bounded search space \\
+    $\mathrm{lb},\mathrm{ub};\ l,u$ & Lower and upper search bounds (the latter notation is used for CMA-ES initialization) \\
+    $f_{\mathrm{clean}}(x), f^*$ & Clean objective value and global minimum \\
+    $f_{\mathrm{obs}}(x), f_{\mathrm{noisy}}(x)$ & Objective value observed by the optimizer \\
+    $\Delta f(x)$ & Clean optimality gap, $|f_{\mathrm{clean}}(x)-f^*|$ \\
+    $x_{\mathrm{best}}$ & Best solution returned by an algorithm \\
+    \addlinespace[6pt]
+
+    \multicolumn{2}{l}{\textbf{Noise and sampling}} \\
+    $\sigma$ & Relative noise coefficient \\
+    $\sigma_{\mathrm{synth}},\sigma_{\mathrm{eval}}$ & Noise coefficients used during synthesis and independent evaluation \\
+    $z, z_i$ & Additive noise perturbation and its $i$-th realization \\
+    $\mathcal{U}(\mathrm{lb},\mathrm{ub})$ & Uniform distribution used to sample points for noise-scale calibration \\
+    $\mathcal{N}(\mu,\sigma^2)$ & Gaussian distribution with mean $\mu$ and variance $\sigma^2$ \\
+    $a,\gamma$ & Scale parameters for the uniform and Cauchy noise examples in the background \\
+    $s_{\mathrm{landscape}}$ & Mean sampled clean gap used to calibrate the alternative homoscedastic model \\
+    $\sigma_{\mathrm{hom}}$ & Constant standard deviation in the alternative homoscedastic model \\
+    $\sigma_{\mathrm{dynamic}}(x)$ & Point-dependent standard deviation in the heteroscedastic model used for the experiments, $\sigma\,|f_{\mathrm{clean}}(x)-f^*|$ \\
+    $N$ & Number of calibration samples or repeated observations, according to context \\
+    \addlinespace[6pt]
+
+    \multicolumn{2}{l}{\textbf{Algorithm design and synthesis}} \\
+    $\mathcal{A},\mathcal{A}_{\mathrm{parent}},\mathcal{A}_{\mathrm{child}}$ & Generated algorithm and parent--child algorithms in evolution \\
+    $a_i, a_b$ & $i$-th generated algorithm and best-so-far algorithm in the LLaMEA feedback history \\
+    $g$ & Synthesis generation index \\
+    $S, F, F_0$ & Initial task prompt, assembled feedback context, and feedback instruction in the LLaMEA formulation; in this study, $S$ instead denotes the selection score $-\Delta f(x_{\mathrm{best}})$ \\
+    $y_i, y_b, \sigma_b, e_b$ & Historical mean score, best-so-far mean score and its standard deviation, and execution-error information; $y_i$ also denotes a precision value in the AOCC definition below \\
+    $B_{\mathrm{synth}}$ & Objective-evaluation budget per candidate during synthesis \\
+    $E,I$ & Explicit and Implicit environment-information modes \\
+    $B,T,V,G$ & Short labels for Baseline, Thinking, Vectorization, and Guided prompt scaffolds \\
+    $N_{\mathrm{eval}}$ & Number of objective evaluations \\
+    $T_{\mathrm{exec}}$ & Execution time \\
+    $K_{\mathrm{fail}}$ & Number of failed candidate evaluations \\
+    $\Delta f_{\mathrm{parent}},\Delta f_{\mathrm{child}}$ & Clean gaps of the parent and child returned solutions \\
+    \addlinespace[6pt]
+
+    \multicolumn{2}{l}{\textbf{Background optimizer notation}} \\
+    $\lambda,\mu$ & CMA-ES population size and number of selected candidates \\
+    $x_{i:\lambda}$ & Candidate ranked $i$-th by observed fitness among a population of size $\lambda$ \\
+    $m^{(g)},w_i$ & CMA-ES generation mean and recombination weight for ranked candidate $i$ \\
+    $\sigma_0$ & Initial search-step scale in the CMA-ES reference configuration \\
+    $n,w,c_1,c_2$ & PSO population size, inertia weight, and cognitive and social coefficients \\
+    \addlinespace[6pt]
+
+    \multicolumn{2}{l}{\textbf{Independent benchmarking and attainment}} \\
+    $B,B_{\mathrm{eval}}$ & Evaluation budget in the LLaMEA background formulation and per independent benchmark trial, respectively \\
+    $r, n_r$ & Trial index and actual objective evaluations completed in trial $r$ \\
+    $x_{r,j}$ & $j$-th point queried in benchmark trial $r$ \\
+    $f_{\mathrm{clean}}^{(r)},f_r^*$ & Clean objective and known minimum for the problem instance in trial $r$ \\
     $g_r(b)$ & Best clean optimality gap found by trial $r$ within $b$ evaluations \\
-    $\tau$ & Clean optimality-gap target \\
-    $T_{r,\tau}$ & First evaluation count at which trial $r$ reaches target $\tau$ \\
+    $b,\tau,T_{r,\tau}$ & Evaluation-count checkpoint, target gap, and first evaluation count at which trial $r$ reaches that target \\
+    $\mathcal{F},\mathcal{F}_{\mathrm{core}}$ & Benchmark function set and core set $\{f_1,f_8,f_{11},f_{15},f_{21}\}$ \\
     $\mathcal{R},\mathcal{T}$ & Trial set and target set used for an attainment curve \\
+    $\mathbf{1}\{\cdot\}$ & Indicator function \\
+    $\infty$ & Infinite gap or target-hitting time when no valid observation or attainment is recorded \\
+    $\widehat F_{m,f}(b)$ & ECDF attainment of method $m$ on function $f$ within $b$ evaluations \\
     $\widehat F_{\mathcal R,\mathcal T}(b)$ & Fraction of trial--target pairs attained within $b$ evaluations \\
+    $E_{m,\mathcal F}(b)$ & Equal-function-weighted attainment for method $m$ over function set $\mathcal F$ \\
+    $\mathbf{y}_{a,f},y_i,\operatorname{AOCC}$ & Best-so-far log-scaled precision sequence, its value at evaluation $i$, and normalized area over the convergence curve in the original LLaMEA formulation \\
+    $\widehat F(\mathcal{A})$ & Estimated mean AOCC for algorithm $\mathcal{A}$ in the original LLaMEA formulation; distinct from the ECDF notation above \\
     \bottomrule
 \end{longtable}
