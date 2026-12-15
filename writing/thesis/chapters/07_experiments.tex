@@ -663,80 +663,109 @@ complete suite.
 
 \FloatBarrier
 
-\subsection{Performance Evolution During Synthesis}
+\subsection{Evolution of Algorithm Quality During Synthesis}
 \label{sec:experiment_synthesis_evolution}
 
-The preceding investigations assess the selected optimizers on independent
-benchmark instances. Figure~\ref{fig:experiment_synthesis_evolution} instead
-examines how their performance develops during synthesis. The comparison uses
-matched configurations of all five language models on Sphere, Rosenbrock,
-and Discus at $D\in\{10,50\}$, with both information modes and the Baseline
-and Vectorization scaffolds.
+While the preceding investigations assess the selected champions
+on independent benchmark instances, the focus now shifts to how
+algorithm quality develops during synthesis.
 
-Since optimality gaps differ substantially in scale across functions, each
-synthesis run is assessed relative to its first successfully evaluated
-candidate. At each generation, the smallest clean returned-solution gap
-obtained so far is compared with this reference. A tenfold improvement is
-recorded when the ratio of the reference gap to the best-so-far gap reaches
-at least ten. Both gaps are floored at $10^{-12}$ for this calculation.
-Failed candidate evaluations do not replace the best successful gap.
+The comparison uses matched experimental configurations across
+all five language models, covering the selected benchmark
+functions at $D\in\{10,50\}$, both information modes, and the
+Baseline and Vectorization scaffolds. Deterministic
+($\sigma=0$) and stochastic ($\sigma=0.2$) conditions are
+examined separately.
+
+At each generation, the smallest clean optimality gap obtained
+at a successfully returned solution within each experiment is
+assessed against 51 logarithmically spaced accuracy targets
+between $10^{-8}$ and $10^2$. Figure~\ref{fig:experiment_synthesis_evolution}
+reports the percentage of attained experiment--target pairs
+across the matched experiments. The targets remain fixed across
+all configurations and generations. Failed candidates leave the
+best successful result unchanged, while experiments without a
+successful candidate attain no targets.
 
 \begin{figure}[!htbp]
     \centering
-    \includegraphics[width=\textwidth,height=0.65\textheight,keepaspectratio]{images/experiments/09_synthesis_evolution.png}
-    \caption[Synthesis performance evolution]{Percentage of synthesis runs
-    achieving at least a tenfold reduction in the clean optimality gap
-    relative to the first successfully evaluated candidate, for deterministic
-    ($\sigma=0$) and stochastic ($\sigma=0.2$) evaluation. Each curve
-    represents 24 matched configurations. Three Claude runs in the noisy
-    setting contain fewer than ten recorded generations; their last
-    best-so-far gaps are carried forward.}
+    \includegraphics[width=\textwidth]
+    {images/experiments/09_synthesis_evolution.png}
+    \caption[Evolution of algorithm quality during synthesis]{
+    Accuracy target attainment across ten synthesis generations
+    under deterministic ($\sigma=0$) and stochastic
+    ($\sigma=0.2$) evaluation, based on the best-so-far clean
+    optimality gaps across matched experiments.}
     \label{fig:experiment_synthesis_evolution}
 \end{figure}
 
-Under deterministic evaluation, 50.0\% of the Qwen 14B runs and
-45.8\% of the Qwen 32B and Qwen3-Coder-Next runs achieve a tenfold
-improvement by the tenth generation. Under stochastic evaluation,
-Qwen3-Coder-Next reaches 45.8\%, followed by Qwen 32B at 41.7\%
-and Qwen 14B at 33.3\%. Luna and Claude exhibit fewer improvements
-of this magnitude, with final attainment of 12.5\% and 16.7\%,
-respectively, under noise.
+Under deterministic evaluation, Luna and Claude achieve
+substantially higher initial attainment than the Qwen models,
+reaching approximately 78\% and 69\%, respectively. Claude
+continues to reach additional targets throughout synthesis,
+eventually surpassing Luna with a final attainment of 96\%
+compared with 92\%.
 
-The difference partly reflects the accuracy of the initial successful
-candidates. Without noise, both Luna and Claude already reach a gap at or
-below $10^{-12}$ in 18 of their 24 runs. These runs cannot achieve a further
-tenfold reduction under the adopted numerical floor. A smaller improvement
-percentage therefore does not necessarily indicate poorer optimization
-performance. The curves show the extent to which subsequent synthesis
-generations improve upon the initial successful candidate on the synthesis
-instance, rather than improvement on unseen benchmark instances.
+The Qwen models benefit from successive synthesis generations,
+although they do not close the initial accuracy gap.
+Qwen 14B exhibits the largest increase among these models,
+from approximately 5\% to 28\%, while Qwen3-Coder-Next
+maintains the highest attainment within the Qwen group,
+reaching 48\% by the final generation.
+
+Under stochastic evaluation, the development of algorithm
+quality follows a different pattern. Claude reaches approximately
+65\% by the second generation, while Luna attains 56\% by the
+third generation. Little additional attainment is observed
+afterward. In contrast, Qwen3-Coder-Next continues to reach
+new targets in later generations, increasing from approximately
+4\% to 28\%. Both Qwen2.5-Coder variants finish below 20\%.
+
+All five models achieve lower final attainment under stochastic
+evaluation. The trajectories nevertheless distinguish models
+that generate accurate optimizers early from those that benefit
+more substantially from successive refinement. Horizontal
+segments indicate that no additional accuracy targets were
+reached, although smaller reductions in the optimality gap
+may still occur.
+
+These findings describe algorithm quality on the synthesis
+instance. Whether the generated optimizers retain this accuracy
+on unseen instances is addressed by the independent benchmark
+results.
 
 \FloatBarrier
 
 \subsection{Analysis of Generated Optimization Strategies}
 \label{sec:experiment_generated_strategies}
 
-The benchmark results show considerable differences between the generated
-optimizers, even under identical experimental conditions. To examine the
-mechanisms underlying these differences, the source code of five selected
-champions is inspected together with the corresponding synthesis histories
-and benchmark results. All cases use $D=10$ and the Explicit Baseline
-configuration. The following excerpts retain the relevant generated code;
-indentation is adjusted for presentation and omitted statements are marked
-where necessary.
+The benchmark results reveal considerable differences between
+optimizers generated under identical experimental conditions.
+To examine these differences, the implementations and synthesis
+histories of five selected champions are analyzed alongside
+their independent benchmark results. All cases use $D=10$
+and the Explicit Baseline configuration. The code excerpts
+retain the relevant generated statements, with omissions
+indicated where necessary.
 
-\paragraph{Allocation of repeated evaluations.}
-On Rosenbrock at $\sigma=2$, both the Luna and Claude champions employ
-covariance-adaptive search. Their main difference in noise handling lies
-in the allocation of repeated objective evaluations. Luna's first
-synthesis candidate estimates each population member's fitness from two
-observations. The selected candidate extends this approach through staged
-resampling, as shown in Listing~\ref{lst:experiment_staged_resampling}.
+Under stochastic evaluation, evaluating the same solution
+multiple times can produce different objective values.
+Averaging these observations, commonly referred to as
+resampling, reduces uncertainty in the estimated objective
+value but consumes additional evaluations. On Rosenbrock
+at $\sigma=2$, both the Luna and Claude champions employ
+covariance-adaptive search but differ in how they allocate
+these repeated evaluations.
 
-\begin{lstlisting}[language=Python,
-    basicstyle=\ttfamily\footnotesize,columns=fullflexible,
-    keepspaces=true,breaklines=true,showstringspaces=false,
-    caption={Staged resampling in the Luna champion on Rosenbrock (experiment 7531, generation 10; lines 128--146).},
+Luna's initial candidate evaluates each population member
+twice. The selected candidate extends this approach through
+staged resampling, as shown in
+Listing~\ref{lst:experiment_staged_resampling}.
+
+\begin{lstlisting}[
+    style=thesispython,
+    caption={Staged resampling in the Luna champion on Rosenbrock
+    (experiment 7531, generation 10; lines 128--146).},
     label={lst:experiment_staged_resampling}]
 for i in range(lam):
     for _ in range(2):
@@ -759,38 +788,89 @@ for i in np.argsort(values)[:4]:
 order = np.argsort(values)
 \end{lstlisting}
 
+The population consists of 20 solutions (\texttt{lam}),
+each initially evaluated twice. The ten solutions with
+the lowest sample means receive two additional evaluations,
+followed by three further evaluations for the four
+best-ranked solutions after reranking. The arrays
+\texttt{sums} and \texttt{counts} maintain the observations
+needed to update these means. A complete population
+update therefore requires 72 evaluations, concentrating
+additional observations on promising solutions rather than
+resampling the entire population equally. Approximately
+one eighth of the evaluation budget is also reserved for
+reassessing archived solutions.
 
-Each of the 20 population members receives two initial evaluations. The
-ten candidates with the lowest estimated objective values receive two
-additional evaluations, after which the four best-ranked candidates receive
-three more. The sample means are updated before each subsequent ranking.
-This concentrates the evaluation effort on promising points rather than
-allocating an equal number of observations to the entire population.
-A separate budget of approximately one eighth of the total is reserved
-for reassessing archived solutions.
+Claude's champion instead evaluates each population member
+once and allocates repeated evaluations to the center of
+the search distribution and the incumbent solution.
 
-Claude's champion (experiment~7711, generation~2) instead ranks population
-members using single observations, with a penalty for boundary violations.
-Repeated evaluations are concentrated on the updated search mean and the
-best solution found so far. The final median best-so-far clean gaps are
-10.77 for Luna and $5.41\times10^3$ for Claude. The different resampling
-strategies offer a plausible explanation for part of this difference,
-although other differences in the implementations, including population
-size and restart behavior, prevent attributing the result to resampling alone.
+\begin{lstlisting}[
+    style=thesispython,
+    caption={Population ranking and solution reassessment in the
+    Claude champion on Rosenbrock
+    (experiment 7711, generation 2; excerpts from
+    lines 67--73 and 99--112).},
+    label={lst:experiment_claude_resampling}]
+Xc = np.clip(X, lb, ub)
+f = np.empty(lam_r)
+for i in range(lam_r):
+    f[i] = evalf(Xc[i])
+pen = np.sum(((X - Xc) / span) ** 2, axis=1) * 100.0 * (1.0 + abs(np.median(f)))
+fsel = f + pen
+idx = np.argsort(fsel)
 
-\paragraph{Exploration and selection on multimodal landscapes.}
-On Gallagher at $\sigma=0.2$, Luna's selected candidate adds a space-filling
-screening stage before beginning its covariance-adaptive searches. The
-first synthesis candidate instead starts its searches from random points
-or the incumbent. In the champion, the screened points are ranked by their
-estimated objective values, and promising points are reassessed. Up to 32
-restart points are then selected subject to a minimum spatial separation,
-as shown in Listing~\ref{lst:experiment_restart_seeds}.
+# ... search distribution adaptation omitted ...
 
-\begin{lstlisting}[language=Python,
-    basicstyle=\ttfamily\footnotesize,columns=fullflexible,
-    keepspaces=true,breaklines=true,showstringspaces=false,
-    caption={Selection of spatially separated restart points in the Luna champion on Gallagher (experiment 7317, generation 7; lines 82--88).},
+# evaluate the (clipped) mean for a lower-noise estimate
+mc = np.clip(mean, lb, ub)
+vals = [evalf(mc) for _ in range(K)]
+my = float(np.mean(vals))
+hist.append(my)
+if my < b_sum / b_cnt:
+    best_x = mc.copy()
+    b_sum = float(np.sum(vals))
+    b_cnt = K
+elif gen % 20 == 0 and state['ev'] + 3 < budget:
+    # refine estimate of incumbent
+    for _ in range(3):
+        b_sum += evalf(best_x)
+        b_cnt += 1
+\end{lstlisting}
+
+The population ranking is based on individual objective
+observations (\texttt{f}) combined with a penalty for
+boundary violations. After updating the search distribution,
+its center (\texttt{mc}) is evaluated twice ($K=2$).
+The resulting mean is compared with the estimated objective
+value of the incumbent, which is periodically reassessed
+using three additional observations.
+
+The main difference is therefore that Luna uses resampling
+to improve population ranking, whereas Claude primarily
+uses it to refine the estimated quality of solutions
+considered for return. In the independent benchmark
+(Figure~\ref{fig:experiment_luna_noise_conv}), Luna achieves
+a final median best-so-far gap of 10.77, compared with
+$5.41\times10^3$ for Claude. Staged resampling may contribute
+to more reliable selection under noise, although differences
+in population size, covariance adaptation, and restart
+behavior prevent attributing the result to this mechanism
+alone.
+
+Beyond noise handling, the generated optimizers also differ
+in their exploration strategies. On Gallagher at $\sigma=0.2$,
+Luna's initial candidate starts searches from random points
+or the incumbent. The selected candidate introduces a
+space-filling screening stage, followed by reassessment
+and selection of promising starting locations for
+covariance-adaptive searches.
+
+\begin{lstlisting}[
+    style=thesispython,
+    caption={Selection of spatially separated restart points
+    in the Luna champion on Gallagher
+    (experiment 7317, generation 7; lines 82--88).},
     label={lst:experiment_restart_seeds}]
 screening.sort(key=lambda item: item[0])
 seeds = []
@@ -801,18 +881,27 @@ for _, x in screening:
         break
 \end{lstlisting}
 
+In Listing~\ref{lst:experiment_restart_seeds}, the screened
+solutions are ranked by their estimated objective values.
+A solution \texttt{x} is selected as a restart point only
+if its normalized Euclidean distance from every previously
+selected point \texttt{z} exceeds 0.065, where \texttt{width}
+denotes the search range in each dimension. Selecting up to
+32 spatially separated starting locations encourages local
+searches to investigate distinct regions of the multimodal
+landscape.
 
-The separation criterion discourages local searches from starting repeatedly
-in the same region of the search space. In contrast, the Qwen3-Coder-Next
-champion uses differential evolution with repeated evaluations and
-variance-aware selection. Its replacement criterion uses an approximate
-one-sided normal test to compare the estimated objective values of a trial
-vector and its parent (Listing~\ref{lst:experiment_statistical_selection}).
+The Qwen3-Coder-Next champion approaches the same problem
+using differential evolution with repeated evaluations.
+Its replacement criterion compares a newly generated trial
+vector with its parent using an approximate one-sided
+normal test.
 
-\begin{lstlisting}[language=Python,
-    basicstyle=\ttfamily\footnotesize,columns=fullflexible,
-    keepspaces=true,breaklines=true,showstringspaces=false,
-    caption={Statistical replacement criterion in the Qwen3-Coder-Next champion on Gallagher (experiment 7219, generation 3; lines 45--52).},
+\begin{lstlisting}[
+    style=thesispython,
+    caption={Statistical replacement criterion in the
+    Qwen3-Coder-Next champion on Gallagher
+    (experiment 7219, generation 3; lines 45--52).},
     label={lst:experiment_statistical_selection}]
 # One-sided z-test for y_new < y_old
 diff_mean = y_new_mean - y_old_mean
@@ -824,31 +913,43 @@ p_val = self._normal_cdf(z)
 return p_val < alpha
 \end{lstlisting}
 
+The criterion in
+Listing~\ref{lst:experiment_statistical_selection}
+accounts for the difference between the two sample means,
+their estimated variances, and their respective numbers of
+observations (\texttt{k\_new} and \texttt{k\_old}).
+Replacement is accepted when the calculated probability
+value falls below the specified threshold $\alpha$.
+However, a nonpositive variance estimate leads to
+unconditional acceptance, even when the trial vector has
+a worse sample mean. The test therefore serves as an
+approximate selection heuristic rather than a formal
+guarantee of significance.
 
-The criterion accounts for the estimated variance and sample count of
-both solutions. When the estimated variance of their difference is
-nonpositive, the implementation accepts the replacement unconditionally.
-The test therefore acts as a heuristic selection rule rather than a
-formal guarantee of statistical significance.
+The convergence results on Gallagher ($f_{21}$) in
+Figure~\ref{fig:experiment_models_conv} show that Luna
+achieves a final median best-so-far gap of approximately
+$1.9\times10^{-9}$, compared with 3.04 for Qwen3-Coder-Next.
+Luna's exploration of spatially separated regions may
+contribute to its greater accuracy on this multimodal
+landscape. However, the individual contribution of this
+mechanism cannot be isolated from other differences
+between the two implementations.
 
-On the independent benchmark, Luna reaches a final median best-so-far
-gap of approximately $1.9\times10^{-9}$, whereas Qwen3-Coder-Next retains
-a gap of 3.04. The two programs illustrate different approaches to noisy
-multimodal optimization: one distributes local searches across promising
-regions, while the other incorporates uncertainty into population-based
-selection.
+The source code also reveals execution problems that are
+not apparent from convergence curves alone. On Rastrigin
+at $\sigma=0.2$, the Luna champion achieves a final median
+best-so-far gap of $1.68\times10^{-2}$, despite timing out
+in all 20 benchmark trials. Inspection of its restart
+logic reveals a termination defect consistent with these
+failures.
 
-\paragraph{Execution reliability.}
-The Luna champion on Rastrigin at $\sigma=0.2$ achieves a final median
-best-so-far gap of $1.68\times10^{-2}$, despite timing out in all 20
-benchmark trials. Inspection of the restart logic reveals a possible
-explanation. Listing~\ref{lst:experiment_restart_defect} shows the
-relevant control flow.
-
-\begin{lstlisting}[language=Python,
-    basicstyle=\ttfamily\footnotesize,columns=fullflexible,
-    keepspaces=true,breaklines=true,showstringspaces=false,
-    caption={Budget-related restart defect in the Luna champion on Rastrigin (experiment 7315, generation 5; abridged from lines 52--210).},
+\begin{lstlisting}[
+    style=thesispython,
+    caption={Budget-related termination defect in the Luna
+    champion on Rastrigin
+    (experiment 7315, generation 5; abridged from
+    lines 52--210).},
     label={lst:experiment_restart_defect}]
 while evaluations < search_limit:
     lam = min(12 * (2 ** min(restart_number, 4)), 192)
@@ -860,17 +961,21 @@ while evaluations < search_limit:
     restart_number += 1
 \end{lstlisting}
 
+When the remaining search budget
+(\texttt{search\_limit - evaluations}) is smaller than the
+population size (\texttt{lam}), the inner loop exits without
+performing further evaluations. However, the outer loop
+continues because the evaluation count remains below its
+limit. Since the population size does not decrease across
+restarts, the program can repeatedly encounter the same
+condition without making further progress.
 
-If the remaining search budget is smaller than the population size, the
-inner loop exits without performing further objective evaluations. The
-outer loop nevertheless continues because its stopping condition depends
-only on the evaluation count. Moreover, the population size is
-nondecreasing across restarts. The algorithm can therefore remain in the
-outer loop indefinitely instead of proceeding to its final reassessment
-stage. All benchmark trials time out between 99,341 and 99,497 objective
-evaluations, consistent with this defect under the search limit of 99,500.
-This example illustrates why the accuracy of evaluated points does not
-necessarily imply that a generated optimizer can return a solution
-reliably.
+All 20 benchmark trials time out between 99,341 and 99,497
+objective evaluations, just below the internal search
+limit of 99,500. These observations are consistent with
+the identified defect, which can prevent the optimizer
+from reaching its final reassessment and solution-return
+stage. Despite finding accurate solutions, the generated
+program fails to return a result within the execution limit.
 
 \FloatBarrier
