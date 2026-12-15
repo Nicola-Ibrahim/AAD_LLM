@@ -4,112 +4,243 @@
 \chapter{Discussion and Conclusion}
 \label{chap:discussion}
 
-% Working draft: revise the synthesis of findings and research-question answers
-% after the figures and experimental interpretations have been reviewed.
+The results show that LLM-generated optimizers can compete
+with established optimization methods under stochastic fitness
+evaluation. Their performance depends on the language model,
+optimization landscape, and evaluation conditions. This chapter
+discusses these findings, their implications for automated
+algorithm design, and the limitations of the study.
 
-The experimental results distinguish the quality of points found during
-search from the quality of the solution returned at termination. This
-distinction helps interpret performance under noisy observations, where
-an optimizer may not recognize its most accurate queried point.
-The discussion considers these outcomes alongside the behavior of the
-generated programs and the limits of the experimental design.
+%-------------------------------------------------------------------------------
+\section{Effectiveness of Automated Algorithm Design}
+\label{sec:discussion_effectiveness}
+%-------------------------------------------------------------------------------
 
-\section{Model and Prompt Comparisons}
-\label{sec:discussion_model_prompts}
+LLaMEA can generate continuous optimization heuristics that
+perform effectively under stochastic fitness evaluation.
+Several generated optimizers outperform CMA-ES, differential
+evolution, and particle swarm optimization under the tested
+noise conditions.
 
-Performance depends on the model, prompt strategy, and optimization
-environment. The aggregate comparisons provide no consistent ordering
-in which a larger model or additional prompt guidance always produces
-a more successful optimizer.
+The programs examined in
+Section~\ref{sec:experiment_generated_strategies} rely on
+established optimization mechanisms, including covariance
+adaptation, resampling, and restarts. Rather than introducing
+entirely new optimization principles, the synthesis process
+combines and adapts existing mechanisms to the given problem.
+Noise-handling strategies can therefore emerge without
+manually prescribing their implementation.
 
-Native clean and noisy comparisons change both the synthesis environment
-and the evaluation environment. They therefore do not isolate the effect
-of evaluation noise on an individual optimizer. The frozen-champion
-comparison addresses that question by preserving the selected program,
-function, and dimension while changing the observation noise.
+However, competitive performance on individual functions
+does not necessarily extend to a broader range of problems.
+The extended BBOB investigation shows that Qwen3-Coder-Next
+remains below CMA-ES and differential evolution in aggregate
+performance across the complete benchmark suite.
 
-\section{Interpreting Performance under Noise}
+These results support the use of automated algorithm design
+for developing problem-specific optimizers rather than
+replacing established optimization methods altogether.
+
+%-------------------------------------------------------------------------------
+\section{Influence of Noise and Problem Characteristics}
 \label{sec:discussion_noise}
+%-------------------------------------------------------------------------------
 
-The heteroscedastic model makes observations at the exact optimum noiseless,
-but it does not guarantee that an optimizer can locate that point. For a feasible point $x$, let
-$\Delta(x)=\max\{0,f_{\mathrm{clean}}(x)-f^*\}$ be its clean optimality
-gap. For exact objective values, $f_{\mathrm{clean}}(x)-f^*\geq0$. With
-$Z\sim\mathcal N(0,1)$, the noisy observation relative to the optimum is
-\begin{equation}
-    \widetilde\Delta(x)=\Delta(x)+\sigma|\Delta(x)|Z
-    =\Delta(x)(1+\sigma Z), \qquad \Delta(x)\geq 0.
-    \label{eq:experiment_relative_noise}
-\end{equation}
-Unlike the clean gap, this noisy difference can be negative.
-Its absolute standard deviation tends to zero as $x$ approaches an optimum,
-but its standard deviation relative to a nonzero gap remains $\sigma$.
-Consequently, two nearby candidates can still be misranked when their
-clean improvement is small compared with their observational uncertainty.
-Repeated selection on noisy values can retain a favorable observation
-instead of the point with the smallest clean gap. The optimizer must also
-reach the low-noise vicinity through the wider search landscape; more
-dimensions, conditioning, or multiple basins can make this harder within
-the available budget. Thus the optimum itself is unperturbed while its
-surrounding observations, apparent contours, and the decisions based on
-them may be perturbed. Figures~\ref{fig:f8_noise_distortion} and
-\ref{fig:f21_noise_distortion} visualize this mechanism, but cannot
-establish that noise caused every poor outcome.
+Increasing observation noise generally reduces target
+attainment. Some generated optimizers remain competitive
+under substantial noise, but this advantage is less
+consistent at the highest investigated noise levels.
 
-The generated-program comparison in
-Section~\ref{sec:generated_program_cases} distinguishes explicit noise
-handling from implementation reliability. The genetic algorithm averages
-five observations per candidate, but still retains an optimistic historical
-incumbent. The contrasting evolution strategy has twelve early failures
-in the current benchmark; source inspection and historical diagnostics
-identify an offset-sensitive filter that can produce an empty population.
-Although failed trials query points before terminating, they return no
-valid solution. None of the eight finite returns meets the primary
-accuracy target. Search progress, valid completion, and returned-solution
-success therefore describe different aspects of performance. The examples
-use different experimental conditions and do not establish a causal
-performance advantage for averaging or for either LLM.
+Under the adopted heteroscedastic noise model, the absolute
+noise magnitude decreases as the optimality gap approaches
+zero. However, the relative uncertainty of a nonzero gap
+remains unchanged. As a result, distinguishing small
+improvements from random variation remains difficult,
+even near the optimum.
 
-\section{Limitations}
+The Rosenbrock case illustrates the trade-off between
+resampling and exploration. Repeated evaluations can improve
+the reliability of population ranking but leave fewer
+evaluations for exploring new solutions. Their allocation
+is therefore as important as the number of observations.
+
+Problem characteristics also influence performance.
+Ill-conditioning complicates the identification of suitable
+search directions, while multimodal landscapes require
+exploration across different regions. The spatially
+separated restart locations identified in the Gallagher
+case illustrate how a generated optimizer can address
+the latter challenge.
+
+Higher-dimensional problems generally require more search
+effort. Combined with noisy observations and a fixed
+evaluation budget, this makes high accuracy increasingly
+difficult to achieve.
+
+Since a separate champion is synthesized for each noise
+coefficient and dimension, the observed differences reflect
+both the optimization environment and the generated
+implementation. They do not measure the sensitivity of
+a fixed optimizer to changes in noise or dimensionality.
+
+%-------------------------------------------------------------------------------
+\section{Influence of Language Models and Prompt Design}
+\label{sec:discussion_model_prompts}
+%-------------------------------------------------------------------------------
+
+Luna and Claude frequently generate competitive optimizers,
+while the Qwen models show more varied performance across
+experimental conditions. These differences cannot be
+attributed to model size alone, as the models also differ
+in their architecture, training, quantization, and
+inference configuration.
+
+The prompt comparisons show no consistently superior
+scaffold. Thinking, Vectorization, and Guided instructions
+improve performance in some configurations but reduce it
+in others. More detailed instructions therefore do not
+necessarily produce better optimizers.
+
+The comparison between Explicit and Implicit information
+modes concerns when the model receives information about
+stochastic evaluation. Since both modes disclose this
+information through subsequent feedback, the results
+reflect the influence of early disclosure rather than
+knowledge or absence of knowledge about noise.
+
+The effectiveness of prompt guidance thus depends on
+both the language model and the optimization task.
+
+%-------------------------------------------------------------------------------
+\section{Algorithm Synthesis and Generalization}
+\label{sec:discussion_synthesis_generalization}
+%-------------------------------------------------------------------------------
+
+The synthesis trajectories in
+Figure~\ref{fig:experiment_synthesis_evolution} distinguish
+models that generate accurate initial candidates from those
+that benefit more from successive refinement. Luna and
+Claude frequently achieve high accuracy early in synthesis,
+whereas the Qwen models generally show further progress
+across generations.
+
+Some models reach most of their final accuracy targets
+within the earlier generations, while others continue
+to attain additional targets later. This suggests that
+a fixed synthesis length may not be equally suitable
+for every configuration. An adaptive stopping criterion
+could reduce unnecessary generation costs, although
+further investigation would be needed to establish one.
+
+The independent benchmark results broadly support the
+strong synthesis performance of Luna and Claude. However,
+candidate selection on a single instance does not guarantee
+equally strong performance on unseen instances. Independent
+benchmarking is therefore necessary to assess whether
+the generated optimizers generalize beyond their
+synthesis environment.
+
+The Rastrigin case also shows that search accuracy alone
+is insufficient to assess a generated optimizer. Despite
+reaching accurate solutions, Luna's champion fails to
+terminate within the execution limit due to a defect
+in its restart logic.
+
+Finding an accurate solution and successfully returning
+it are distinct requirements. Both must be considered
+when assessing the practical usefulness of generated
+optimization algorithms.
+
+%-------------------------------------------------------------------------------
+\section{Limitations and Future Work}
 \label{sec:discussion_limitations}
+%-------------------------------------------------------------------------------
 
-The reliability estimates describe selected programs across benchmark
-instances. Estimating how often an LLM independently discovers a successful
-program would require controlled repeated synthesis runs. Historical synthesis
-repeat counts are unbalanced and seeds are unrecorded. The excluded
-conditions also limit coverage, and descriptive rankings may change
-when further conditions become available. The illustrative profile figures show only
-Qwen2.5-Coder-32B-Instruct at $D=2$; the condition tables cover all tested dimensions and models.
+The study focuses on heteroscedastic Gaussian observation
+noise. Other forms of uncertainty, including constant-variance,
+correlated, biased, and non-Gaussian noise, may require
+different optimization strategies.
 
-The 30-second timeout on generated champions, without an equivalent
-baseline timeout, limits a purely evaluation-count-based comparison.
-The reported reliability therefore includes the effect of these
-execution constraints as well as optimization performance.
-The synthesis case study also identifies a candidate that exceeded the
-configured $10^6$-evaluation allowance. Its near-optimal synthesis result
-therefore cannot be interpreted as performance achieved within that
-allowance. Independent benchmarking enforces its own evaluation budget,
-but the earlier violation limits interpretation of the synthesis process.
+Benchmark coverage also differs between language models.
+The extended investigation of all 24 BBOB functions
+is restricted to Qwen3-Coder-Next. Its results cannot
+be generalized to the remaining models.
 
-The conclusions are limited to the tested LLM configurations, prompt
-variants, benchmark functions and instances, dimensions, noise model,
-budgets, and repetitions. They do not establish that the same performance
-will hold for other models, prompts, or optimization problems.
+The independent benchmark repetitions assess selected
+optimizers across problem instances rather than the
+reproducibility of algorithm synthesis. Repeating synthesis
+under identical configurations would help determine how
+consistently each model generates effective algorithms.
+Using multiple instances during candidate evaluation
+could also improve the basis for champion selection,
+although this would increase synthesis costs.
 
+The present study does not directly measure the robustness
+of a fixed optimizer across different noise conditions.
+Evaluating selected champions under noise coefficients
+not encountered during synthesis would provide a clearer
+assessment of cross-environment robustness.
+
+Differences in historical execution limits and the
+incomplete enforcement of the synthesis evaluation budget
+also affect comparability. Although the independent
+benchmark enforces its evaluation allowance, some synthesis
+candidates use more evaluations than configured.
+Furthermore, generated and classical optimizers are not
+subject to equivalent wall-clock limits.
+
+Aggregate performance depends on the selected accuracy
+targets. While the targets provide a common reference
+within each comparison, alternative accuracy ranges
+could influence the resulting attainment values and
+model rankings.
+
+The source-code analysis examines selected champions
+rather than all generated algorithms. Controlled
+modifications and reevaluation of these implementations
+would be necessary to isolate the contribution of
+individual optimization mechanisms.
+
+Future work should also consider stronger execution checks
+during synthesis, particularly for termination behavior,
+evaluation-budget compliance, and numerical stability.
+Including these requirements in candidate assessment
+could reduce the selection of programs that achieve
+high accuracy but fail to execute reliably.
+
+%-------------------------------------------------------------------------------
 \section{Conclusion}
 \label{sec:discussion_conclusion}
+%-------------------------------------------------------------------------------
 
-The study combines locally hosted LLMs, optimizer synthesis, and a
-BBOB evaluation environment with controlled observation noise. Separate
-clean assessments allow search progress and returned-solution quality
-to be examined even when the optimizer receives noisy values.
+This thesis investigated LLM-based automated algorithm
+design for continuous optimization under stochastic
+fitness evaluation.
 
-The results demonstrate successful optimization for some selected
-programs and conditions, alongside failures that become visible when
-the programs are evaluated across problem instances. The case studies
-show why a low synthesis gap alone is insufficient evidence of a
-reliable optimizer. Assessment across instances must consider accuracy,
-valid completion, and compliance with the evaluation allowance.
+The first research question was addressed by extending
+the BBOB evaluation environment with controlled observation
+noise. The generated optimizers receive noisy objective
+values, while the underlying clean objective remains
+available to the framework for performance assessment.
 
-% Add the final answers to the research questions and any further conclusions
-% only after the experimental findings have been agreed upon.
+Regarding the second research question, the results show
+that LLMs can autonomously generate effective optimization
+heuristics for noisy environments. The generated programs
+incorporate mechanisms such as resampling, uncertainty-aware
+selection, and structured exploration without requiring
+their complete implementation to be prescribed manually.
+
+The third research question examined their performance
+relative to established optimization methods across
+different noise conditions. Several generated optimizers
+outperform the classical references, but their
+competitiveness depends on the language model, problem
+characteristics, and noise intensity. These results
+demonstrate effectiveness under specific stochastic
+conditions rather than universal noise robustness.
+
+Overall, evolutionary LLM-based algorithm synthesis
+provides a promising approach to developing optimization
+strategies under uncertainty. Its practical value,
+however, depends on both optimization performance and
+the ability to generate reliable implementations.
