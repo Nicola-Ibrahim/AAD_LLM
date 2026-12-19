@@ -19,8 +19,8 @@ noisy fitness evaluation and its consequences for optimization. The discussion
 moves to Automated Algorithm Design (AAD), program synthesis, and LLM-based
 evolutionary approaches. Particular attention is given to LLaMEA's elitist
 $(1+1)$ variant, in which an LLM proposes executable optimization algorithms.
-The chapter concludes by considering how uncertain performance estimates can
-affect selection during algorithm synthesis.
+The chapter concludes by considering how uncertainty in optimizer performance
+can affect selection during algorithm synthesis.
 
 %------------------------------------------------------------------------------
 \section{Continuous Optimization}
@@ -36,39 +36,43 @@ real-valued objective function:
 where $\mathcal{S}$ denotes a bounded $D$-dimensional continuous search space.
 The BBOB functions are defined on $\mathbb{R}^D$, with $[-5,5]^D$ as their
 standard search domain of interest \cite{BBOB2009}. In this thesis, the
-search bounds are enforced during candidate evaluations. The analytical
-gradients $\nabla f(x)$ and the internal formulation of the objective are not
-available to the optimizer. Instead, the algorithm learns about the search
-landscape from objective-function evaluations.
+optimization task requires candidate solutions to remain within these bounds.
+In the black-box setting, the optimizer is expected to make search decisions
+without using analytical gradients $\nabla f(x)$ or the internal formulation
+of the objective. Instead, it learns about the search landscape from
+objective-function evaluations.
 
 This setting occurs in scientific and engineering problems where objective
 values are obtained through measurements, simulations, or computational
 procedures rather than a tractable analytical expression. In the finite-search
 setting considered by Wolpert and Macready, the No Free Lunch theorem
 establishes equal average performance across algorithms when averaged
-uniformly over all objective functions under the theorem's assumptions \cite{Wolpert1997}. The
-characteristics of the optimization problem therefore matter when choosing
+uniformly over all objective functions under the theorem's assumptions \cite{Wolpert1997}.
+The characteristics of the optimization problem therefore matter when choosing
 or designing an optimization method.
 
 Several properties can make a continuous black-box problem difficult. These
 include separability, conditioning, modality, and interactions between
-decision variables. In a separable function, the variables can be optimized
-independently, whereas non-separable functions contain dependencies between
-variables. Ill-conditioned functions have directions with substantially
-different sensitivities, which can make progress difficult for methods that do
+decision variables. In a separable function, the objective can be optimized
+with respect to each variable independently, whereas non-separable functions
+contain dependencies between variables. Ill-conditioned functions have directions
+with substantially different sensitivities, which can make progress difficult for methods that do
 not adapt their search geometry. Multimodal functions contain multiple local
 optima and therefore require the optimizer to balance exploration of the
 search space with exploitation of promising regions.
 
 Because optimization performance depends on these characteristics,
 standardized benchmark suites are useful for comparing algorithms under
-reproducible conditions. The Black-Box Optimization Benchmark (BBOB) suite
+reproducible conditions. The Black-Box Optimization Benchmarking (BBOB) suite
 provides a collection of continuous test functions with different landscape
 structures \cite{BBOB2009}. The suite is integrated into experimental
 frameworks such as \texttt{IOHexperimenter} \cite{deNobel2024} and COCO
 \cite{Hansen2021COCO}. The known optima of the benchmark functions also make
 it possible to measure the progress of an optimizer relative to a known
-reference solution.
+reference solution. Different instances of a benchmark function are created
+through transformations that preserve its main structural characteristics,
+allowing algorithms to be assessed on different realizations of the same
+problem type \cite{BBOB2009}.
 
 The 24 noiseless BBOB functions are organized into five broad groups according
 to their structural characteristics. Table~\ref{tab:bbob_groups} summarizes
@@ -104,13 +108,16 @@ BBOB performance is commonly presented using empirical cumulative
 distribution functions (ECDFs). An ECDF summarizes the fraction of run--target
 pairs that attain their specified precision within a given number of function
 evaluations, aggregated over the selected benchmark problems and instances
-\cite{Hansen2016Performance}. A commonly used target in the noiseless
-benchmark setting is an optimality gap of
+\cite{Hansen2016Performance}. Let $x^*$ denote a global minimizer of the
+objective. The optimality gap is the difference between the objective value at a candidate solution and the
+global minimum, given by
 \begin{equation}
-    \Delta f = f(x)-f(x^*) \leq 10^{-8}.
+    \Delta f(x) = f(x)-f(x^*).
 \end{equation}
-Such evaluations consider both solution quality and the number of objective
-evaluations required to reach a given level of precision.
+A commonly used high-precision target in the noiseless benchmark setting is
+$\Delta f(x) \leq 10^{-8}$. Such evaluations consider both solution quality
+and the number of objective evaluations required to reach a given level of
+precision.
 
 A number of derivative-free and evolutionary methods are commonly used for
 continuous black-box optimization. Nelder--Mead maintains a simplex of
@@ -177,17 +184,19 @@ the optimizer is perturbed.
 A general additive representation is
 \begin{equation}
 \label{eq:noisy_evaluation_bg}
-    f_{\text{noisy}}(x) = f_{\text{clean}}(x) + z,
+    f_{\mathrm{obs}}(x) = f_{\mathrm{clean}}(x) + z,
 \end{equation}
-where $f_{\text{clean}}(x)$ is the underlying objective and $z$ is a random
-disturbance. The observed value $f_{\text{noisy}}(x)$ is therefore a random
+where $f_{\mathrm{clean}}(x)$ is the underlying objective and $z$ is a random
+disturbance. The observed value $f_{\mathrm{obs}}(x)$ is therefore a random
 variable, even when the same coordinate vector $x$ is evaluated repeatedly.
 
 Different probability distributions can be used to model fitness noise.
-The following are simple additive examples. The named noisy BBOB variants
-also include Uniform, Cauchy, and Gaussian disturbances, but their definitions
-are function-dependent and need not equal these additive examples
-\cite{Hansen2009Noisy}:
+The following are simple additive examples. The noisy BBOB suite also uses
+noise models based on uniform, Cauchy, and Gaussian random variables, but its
+formulations differ from these additive examples \cite{Hansen2009Noisy}.
+In particular, its Gaussian-based model uses a multiplicative log-normal
+factor. The examples below illustrate general noise distributions rather
+than reproducing the noisy BBOB suite:
 
 \begin{enumerate}
     \item \textbf{Additive Uniform Noise:}
@@ -208,27 +217,28 @@ are function-dependent and need not equal these additive examples
     \item \textbf{Additive Gaussian Noise:}
     The disturbance is normally distributed:
     \begin{equation}
-        z \sim \mathcal{N}(0,\sigma^2).
+        z \sim \mathcal{N}(0,\sigma_z^2),
+        \qquad \sigma_z > 0.
     \end{equation}
 \end{enumerate}
 
 Uniform noise limits the disturbance to a fixed range, whereas Cauchy noise
 can produce occasional large deviations because of its heavy tails.
 Gaussian noise gives a continuous model in which the variance can be
-controlled through $\sigma$. The choice of noise model therefore affects
-both the frequency and magnitude of deviations between observed and
+controlled through the standard deviation $\sigma_z$. The choice of noise
+model therefore affects both the frequency and magnitude of deviations between observed and
 underlying fitness.
 
 The effect of noise becomes especially important when an algorithm makes
 decisions based on relative fitness. Consider two candidate solutions for
 which
 \begin{equation}
-    f_{\text{clean}}(x_1) < f_{\text{clean}}(x_2).
+    f_{\mathrm{clean}}(x_1) < f_{\mathrm{clean}}(x_2).
 \end{equation}
 According to the clean objective, $x_1$ is the better solution. A particular
 noise realization can nevertheless result in
 \begin{equation}
-    f_{\text{noisy}}(x_1) > f_{\text{noisy}}(x_2).
+    f_{\mathrm{obs}}(x_1) > f_{\mathrm{obs}}(x_2).
 \end{equation}
 The observed ranking is then reversed. An optimizer that relies on this
 ranking may consequently make a selection decision that differs from the one
@@ -250,8 +260,10 @@ noise model and the optimization setting.
 
 CMA-ES provides a more direct example of the effect of noisy ranking. Its
 population update depends on the ordering of candidate solutions according
-to their measured fitness \cite{Hansen2001}. The generation mean can be
-written as
+to their measured fitness \cite{Hansen2001}. For a population of $\lambda$
+candidates, standard weighted recombination with $\mu$ selected candidates
+and unit mean learning rate updates the
+distribution mean as
 \begin{equation}
 \label{eq:cma_mean_update_bg}
     m^{(g+1)} =
@@ -285,19 +297,19 @@ both cumulative step-size adaptation and covariance-matrix learning
 candidate is selected, but also the search distribution used in later
 generations.
 
-Repeated evaluations can improve a fitness estimate when evaluations are
-independent and their errors have finite variance. For unbiased observations
-with variance $\sigma^2$, the mean of $N$ repetitions has variance
-$\sigma^2/N$ \cite{Jin2005,Qian2020}. The additional evaluations consume
-the same budget that could otherwise test new candidates. A Cauchy
+Repeated evaluations can improve a fitness estimate when observations at
+the same point are independent and their errors have finite variance.
+For unbiased observations with a common variance $\sigma_z^2$, the mean
+of $N$ repetitions has variance $\sigma_z^2/N$ \cite{Jin2005,Qian2020}. The
+additional evaluations consume the same budget that could otherwise test new candidates. A Cauchy
 distribution has no finite variance, so this variance formula does not apply
 to the Cauchy example above.
 
 Finite-difference gradients have a related difficulty. A forward difference
 uses two objective observations divided by a step $h$. With independent
-additive errors of variance $\sigma^2$, its noise contribution has variance
-$2\sigma^2/h^2$. Smaller steps can therefore amplify observation noise,
-even as they reduce deterministic finite-difference error \cite{Spall2003}.
+additive errors with a common variance $\sigma_z^2$, its noise contribution
+has variance $2\sigma_z^2/h^2$. Smaller steps can therefore amplify
+observation noise, even as they reduce deterministic finite-difference error \cite{Spall2003}.
 
 Overall, fitness noise does not only influence the final solution produced by
 an optimizer. It can change the information available to the search process
@@ -463,8 +475,10 @@ reported evaluations do not directly address the synthesis of continuous
 optimizers under stochastic fitness.
 
 Structural information can also be used when generating source code.
-LLaMEA-SAGE extends the LLaMEA approach with Abstract Syntax Tree (AST) and
-Explainable AI (XAI) information to characterize generated algorithms
+LLaMEA-SAGE extends the LLaMEA approach by extracting features from
+Abstract Syntax Trees (ASTs) of generated algorithms and using Explainable
+AI (XAI) techniques to identify performance-related features. This information
+is translated into guidance for subsequent algorithm modifications
 \cite{LLaMEASAGE2026}. Van Stein et al.\ \cite{vanStein2025} outline a research
 agenda for understanding the link between generated algorithm behavior and
 performance. These approaches suggest that algorithm synthesis can use
@@ -472,9 +486,10 @@ information beyond a single scalar fitness value.
 
 The reported experiments in Table~\ref{tab:llm_aad_comparison} differ in
 task and evaluation protocol. The studies provide evidence about algorithm
-generation and feedback, but do not establish how generated continuous
-optimizers behave when objective observations during search are noisy. This
-is a more specific question than whether an LLM can produce executable code.
+generation and feedback, but their reported results do not directly establish
+how generated continuous optimizers perform under the controlled stochastic
+BBOB evaluation conditions investigated in this thesis. This is a more
+specific question than whether an LLM can produce executable code.
 
 %------------------------------------------------------------------------------
 \section{LLaMEA and Selection Under Noise}
@@ -496,13 +511,15 @@ are executable optimization algorithms rather than numerical solutions
 generating new algorithm implementations from the selected program and
 evaluation feedback.
 
-Candidate algorithms in LLaMEA are represented as self-contained Python
-classes following an object-oriented interface. Each candidate provides an
-initialization method, \texttt{\_\_init\_\_}, which initializes parameters
+In the original LLaMEA optimization study, candidate algorithms are
+represented as self-contained Python classes following an object-oriented
+interface. Each candidate provides an initialization method, \texttt{\_\_init\_\_}, which initializes parameters
 and internal state, and an execution method,
 \texttt{\_\_call\_\_(f)}, which uses the supplied objective function
 to search within the budget specified by the evaluation setup. The paper
 provides this signature in its example prompt \cite{LLaMEA2024}.
+The adapted interface used in this thesis is described in the Methodology
+chapter.
 
 In the elitist $(1+1)$ variant, the LLM receives the initial task,
 previous generation results, and the current best algorithm. Following
@@ -560,27 +577,30 @@ AOCC is defined as
         }
     \right),
 \end{equation}
-where $y_i$ is the best-so-far log-scaled precision at
-evaluation $i$, and $\mathrm{lb}$ and $\mathrm{ub}$ denote
-the clipping bounds. The underlying precision is measured
-as the difference between the best objective value observed
-so far and the known optimum $f(x^*)$. Smaller gaps reached
-earlier yield higher AOCC values. The original LLaMEA study
-uses a raw precision range from $10^{-8}$ to $10^2$ and
-applies logarithmic scaling before computing AOCC
-\cite{LLaMEA2024}.
+where $y_i$ is the best-so-far log-scaled precision at evaluation $i$,
+and $\mathrm{lb}$ and $\mathrm{ub}$ denote the clipping bounds in the same
+logarithmic scale, not the coordinate bounds of the search space. The
+underlying precision is measured as the difference between the best
+objective value observed so far and the known optimum $f(x^*)$. Smaller
+gaps reached earlier yield higher AOCC values. The original LLaMEA study
+uses a raw precision range from $10^{-8}$ to $10^2$ and applies logarithmic
+scaling before computing AOCC \cite{LLaMEA2024}. Gaps at or below the
+lower precision bound contribute the maximum value for that evaluation,
+while gaps at or above the upper bound contribute zero.
 
 One AOCC value measures one optimizer run on one benchmark instance. To
 score a generated algorithm, the original LLaMEA study aggregates AOCC over
 benchmark functions, instances, and repeated optimizer runs
 \cite{LLaMEA2024}. Let $\widehat{F}(\mathcal{A})$ denote the estimated mean
-AOCC for algorithm $a$; higher values indicate better anytime performance.
+AOCC for algorithm $\mathcal{A}$; higher values indicate better anytime
+performance.
 The benchmark functions in the original experiment were noiseless, although
 runs could still vary because the optimizer itself was stochastic. The known
 optimum $f(x^*)$ is used by the evaluator to calculate the precision measure.
 
-In the original LLaMEA experiment, selection in the $(1+1)$ variant can be
-written as the replacement rule:
+The intended elitist $(1+1)$ selection mechanism in LLaMEA can be
+expressed as the following replacement rule, where the parent denotes
+the retained best-so-far algorithm:
 \begin{equation}
 \label{eq:one_plus_one_selection}
     \mathcal{A}_{\text{parent}}^{(g+1)} =
@@ -605,33 +625,14 @@ In the elitist case, the retained parent becomes the starting point for the
 next generation.
 
 Execution errors and variability across repeated runs can also inform the
-feedback presented to the LLM. In the original scoring formulation, a failed
-evaluation receives the worst score \cite{LLaMEA2024}.
+feedback presented to the LLM. In the original scoring formulation, a fatal
+evaluation error is assigned the minimum AOCC score of zero
+\cite{LLaMEA2024}.
 
-Noisy objective observations can alter the search trajectory
-and returned solution of a generated optimizer. These changes
-may also affect its assessed performance, depending on the
-evaluation protocol. The Methodology chapter specifies how
-generated algorithms are evaluated in this thesis.
+Noisy objective observations can alter the search trajectory and returned
+solution of a generated optimizer. Consequently, uncertainty may affect the
+outer algorithm-selection process even when its performance measure is
+calculated from clean objective values. The Methodology chapter specifies
+how candidate algorithms are assessed and selected in this thesis, using
+a different scoring criterion from the original AOCC-based evaluation.
 
-%---------------------------------------------------------------
-\section{Discussion of Related Work}
-\label{sec:related_work_discussion}
-%---------------------------------------------------------------
-
-The reviewed approaches differ in what the LLM generates and
-how evaluation feedback is used. Some methods produce numerical
-updates or optimize prompts and hyperparameters, while others
-generate executable heuristics. Their evaluation settings also
-differ, making direct comparisons between the reported results
-difficult.
-
-LLaMEA is the main reference for this thesis because it generates
-executable continuous optimization algorithms and evaluates
-them on BBOB benchmarks. Its original evaluation uses the
-noiseless BBOB suite \cite{LLaMEA2024}. Together with the
-challenges of noisy optimization discussed earlier, this
-provides the basis for investigating LLM-generated heuristics
-under controlled stochastic fitness evaluation. The following
-chapters describe the experimental setup and comparisons with
-established optimization methods.
