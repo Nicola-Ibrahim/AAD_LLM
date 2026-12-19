@@ -107,18 +107,20 @@
 
 \node[processNode, below=0.57cm of context] (generation) {
     \textbf{LLM Candidate Generation and Revision}\\[2pt]
-    \scriptsize Generate an executable candidate optimizer $\mathcal{A}_{\mathrm{child}}$
+    \scriptsize
+    Generate an executable candidate optimizer $\mathcal{A}_{\mathrm{child}}$
 };
 
 \node[evalNode, below=0.57cm of generation] (execution) {
-    \textbf{AST Validation and Isolated Execution}\\[2pt]
+    \textbf{AST Validation and Candidate Execution}\\[2pt]
     \scriptsize
     Run $\mathcal{A}_{\mathrm{child}}$ through the configured objective interface\\
     with execution-time limit $T_{\mathrm{exec}}$
 };
 
 % ----------------------------------------------------------------------
-% Execution failure bypass. The failure counter is NOT a non-improvement count.
+% Execution failure bypass.
+% The failure counter is not a non-improvement count.
 % ----------------------------------------------------------------------
 \node[decision, text width=3.25cm, below=0.58cm of execution]
     (validDecision) {\textbf{Valid execution\\and return?}};
@@ -139,7 +141,7 @@
 };
 
 % ----------------------------------------------------------------------
-% Clean evaluation of the RETURNED point (not the known optimum).
+% Clean assessment of the returned solution.
 % ----------------------------------------------------------------------
 \node[
     evalNode,
@@ -149,12 +151,17 @@
 ] (cleanAssessment) {
     \textbf{Clean Post-Execution Assessment}\\[2pt]
     \scriptsize
-    $\Delta f_{\mathrm{child}}=
-    \left|f_{\mathrm{clean}}(x_{\mathrm{best}})-f^*\right|$\\
+    $\Delta f_{\mathrm{child}} =
+    \max\left\{0,
+        f_{\mathrm{clean}}(x_{\mathrm{best}})-f^*
+    \right\}$\\
     Store clean gap; reset consecutive-failure counter
 };
 
-% The first valid candidate initializes the incumbent, otherwise compare gaps.
+% ----------------------------------------------------------------------
+% The first valid candidate initializes the incumbent.
+% Subsequent candidates are compared against the stored clean gap.
+% ----------------------------------------------------------------------
 \node[
     decision,
     text width=3.9cm,
@@ -165,7 +172,7 @@
 };
 
 % ----------------------------------------------------------------------
-% Keep the original two side-by-side selection outcomes.
+% Selection outcomes.
 % ----------------------------------------------------------------------
 \node[
     actionBox,
@@ -191,14 +198,23 @@
     the stored clean gap
 };
 
-\coordinate (selectionBottom) at ($(accept.south)!0.5!(retain.south)$);
+% ----------------------------------------------------------------------
+% History, feedback, and consecutive-failure handling.
+% ----------------------------------------------------------------------
+\coordinate (selectionBottom) at
+    ($(accept.south)!0.5!(retain.south)$);
+
 \node[mergeNode, below=0.80cm of selectionBottom] (syncContext) {
     \textbf{Update Synthesis History and Feedback}\\[2pt]
     \scriptsize
-    Record the candidate outcome; provide evaluation or error feedback\\
-    (including meta-feedback after consecutive execution failures)
+    Record the candidate outcome; provide evaluation or error feedback.\\
+    If the consecutive-failure threshold is reached,\\
+    provide meta-feedback and reset the counter.
 };
 
+% ----------------------------------------------------------------------
+% Termination and retained champion.
+% ----------------------------------------------------------------------
 \node[decision, text width=3.9cm, below=0.74cm of syncContext]
     (termination) {\textbf{Synthesis stopping\\criterion reached?}};
 
@@ -209,7 +225,7 @@
 };
 
 % ----------------------------------------------------------------------
-% Connectors: outer left loop and right failure route never cross the main path.
+% Main execution path.
 % ----------------------------------------------------------------------
 \draw[arrow] (inputs.south) -- (context.north);
 \draw[arrow] (context.south) -- (generation.north);
@@ -218,37 +234,53 @@
 
 \draw[arrow] (validDecision.south)
     -- node[edgeLabel, right=2pt] {Yes} (cleanAssessment.north);
+
 \draw[errArrow] (validDecision.east)
     -- node[edgeLabel, above=2pt] {No} (execFail.west);
 
 \draw[arrow] (cleanAssessment.south) -- (selectDecision.north);
 
-% Branch below the diamond; no crossing through the outcome boxes.
-\coordinate (selectionFork) at ($(selectDecision.south)+(0,-0.30cm)$);
+% ----------------------------------------------------------------------
+% Selection branches.
+% ----------------------------------------------------------------------
+\coordinate (selectionFork) at
+    ($(selectDecision.south)+(0,-0.30cm)$);
+
 \draw[arrow] (selectDecision.south) -- (selectionFork)
     -| node[edgeLabel, above, pos=0.85] {Yes} (accept.north);
+
 \draw[arrow] (selectionFork)
     -| node[edgeLabel, above, pos=0.85] {No} (retain.north);
 
 \draw[arrow] (accept.south) -- ++(0,-0.31cm)
     -| ([xshift=-2.80cm]syncContext.north);
+
 \draw[arrow] (retain.south) -- ++(0,-0.31cm)
     -| ([xshift=2.80cm]syncContext.north);
 
-% A separate right-hand return from execution failure to history/feedback.
+% ----------------------------------------------------------------------
+% Execution failure returns directly to history and feedback.
+% ----------------------------------------------------------------------
 \draw[errArrow]
     (execFail.east) -- ++(0.55cm,0)
     |- (syncContext.east);
 
+% ----------------------------------------------------------------------
+% Termination and evolutionary feedback loop.
+% ----------------------------------------------------------------------
 \draw[arrow] (syncContext.south) -- (termination.north);
+
 \draw[arrow] (termination.south)
     -- node[edgeLabel, right=2pt] {Yes} (output.north);
 
 \draw[loopArrow] (termination.west) -- ++(-5.45cm,0)
-    node[edgeLabel, pos=0.48, above, text=purple!80!black] {No: next generation}
+    node[edgeLabel, pos=0.48, above, text=purple!80!black]
+    {No: next generation}
     |- (context.west);
 
-% Original dashed iterative-loop enclosure.
+% ----------------------------------------------------------------------
+% Iterative synthesis loop enclosure.
+% ----------------------------------------------------------------------
 \begin{scope}[on background layer]
     \node[
         draw=gray!50,
@@ -260,4 +292,5 @@
             (cleanAssessment) (selectDecision) (accept) (retain) (syncContext)
     ] {};
 \end{scope}
+
 \end{tikzpicture}
