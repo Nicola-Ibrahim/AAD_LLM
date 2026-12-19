@@ -1,12 +1,30 @@
-%-------------------------------------------------------------------------------
-% Abstract
-%-------------------------------------------------------------------------------
-
 \chapter*{Abstract}
 \addcontentsline{toc}{chapter}{Abstract}
 
-Automated Algorithm Design (AAD) aims to reduce the manual effort required to develop optimization algorithms by automating the design of the search procedure itself. Large Language Models (LLMs) have recently made it possible to generate executable optimization algorithms from natural-language descriptions. This raises the question of whether such models can generate useful heuristics for continuous black-box optimization when fitness evaluations are affected by stochastic noise.
+Designing optimization algorithms for problems with noisy objective
+evaluations requires search strategies that account for uncertainty.
+This thesis investigates whether Large Language Models (LLMs) can
+automatically generate such strategies for continuous black-box
+optimization. The Large Language Model Evolutionary Algorithm
+(LLaMEA) is adapted to synthesize optimization algorithms under
+controlled heteroscedastic Gaussian noise, using the clean optimality
+gap of the returned solution to guide evolutionary selection.
 
-This thesis investigates LLM-based synthesis of continuous optimization heuristics under deterministic and noisy conditions using the Large Language Model Evolutionary Algorithm (LLaMEA). Candidate Python optimizers are generated and evaluated on continuous Black-Box Optimization Benchmark (BBOB) functions with controlled heteroscedastic fitness noise. Three locally hosted models and eight prompt configurations are considered during synthesis. The resulting heuristics are then independently evaluated alongside CMA-ES, Differential Evolution, and Particle Swarm Optimization on representative unimodal, ill-conditioned, and multimodal problems in 2D, 3D, 5D, and 10D, using four noise levels ranging from deterministic to increasingly noisy evaluations.
+The experiments investigate five language models across different
+prompt configurations, problem dimensions, and noise levels.
+The generated optimizers are independently benchmarked on previously
+unseen problem instances and compared with CMA-ES, Differential
+Evolution, and Particle Swarm Optimization. The evaluation covers
+five representative BBOB functions and an extended investigation
+across the complete benchmark suite.
 
-Performance is evaluated through optimality gaps, success rates, convergence trajectories, target-attainment ECDFs, and anytime-performance measures over repeated trials. The experiments focus on how model scale, prompt configuration, noise level, problem structure, and dimensionality affect the generated heuristics. The results are used to compare their performance with established optimization methods and to identify the conditions under which LLM-generated algorithms succeed, degrade, or fail.
+The results show that LLM-generated optimizers can achieve competitive
+performance under stochastic evaluation, with several outperforming
+established methods under specific conditions. However, their
+performance varies across optimization problems, noise levels,
+and prompt configurations. Analysis of selected algorithms reveals
+how the synthesis process incorporates mechanisms such as resampling,
+covariance adaptation, and structured exploration. These findings
+demonstrate the feasibility of automated algorithm design for noisy
+continuous optimization, while highlighting the challenges of
+consistent performance and reliable algorithm execution.
