@@ -29,10 +29,9 @@ about how candidate solutions are generated, how information from previous
 evaluations is used, and how the search is adapted to different problem
 characteristics. Automated Algorithm Design (AAD) aims to reduce this manual
 effort by allowing computational systems to construct and modify algorithms
-automatically. Recent advances in Large Language Models (LLMs) have made this
-direction particularly interesting because language models can generate
-executable algorithmic code and use feedback from previous evaluations to
-propose new variants.
+automatically. Large Language Models (LLMs) offer a new way to approach this
+task by generating executable code and using evaluation feedback to propose
+new algorithm variants.
 
 This thesis investigates LLM-based automated algorithm design for continuous
 black-box optimization under stochastic fitness evaluation. The central question
@@ -48,20 +47,21 @@ Continuous black-box optimization considers problems in which an algorithm
 searches a continuous domain without access to analytical gradients or an
 explicit mathematical representation of the objective function. The optimizer
 instead relies on point evaluations to determine how the search should proceed.
-General-purpose derivative-free methods such as Nelder-Mead \cite{Nelder1965},
+General-purpose derivative-free methods such as Nelder--Mead \cite{Nelder1965},
 Differential Evolution (DE) \cite{Storn1997}, Particle Swarm Optimization (PSO)
 \cite{Kennedy1995}, and Covariance Matrix Adaptation Evolution Strategy (CMA-ES)
 \cite{Hansen2001} have been developed to address different classes of continuous
 optimization problems.
 
 The difficulty of such problems depends on the structure of the underlying
-objective function. Continuous search spaces can contain ill-conditioned
-regions, non-separable variables, or multiple local optima, making the choice of
-an effective search strategy problem-dependent. The No Free Lunch theorem
-further illustrates that no single optimization method can be expected to
-perform best across all possible problem classes without making assumptions
-about the problem domain \cite{Burke2013}. Consequently, selecting and adapting
-an optimization strategy remains an important part of practical optimization.
+objective function. Ill-conditioning, dependencies between variables, and
+multiple local optima can make the choice of an effective search strategy
+problem-dependent. The No Free Lunch theorem illustrates the importance of
+problem characteristics by showing that, under its assumptions, optimization
+algorithms have the same expected performance when averaged uniformly over
+all possible objective functions on a finite search space
+\cite{Wolpert1997}. Consequently, selecting and adapting an optimization
+strategy remains an important part of practical optimization.
 
 The situation becomes more difficult when objective evaluations are stochastic.
 In a deterministic setting, evaluating the same candidate under identical
@@ -72,19 +72,19 @@ rather than because it has a genuinely better underlying objective value.
 
 This issue is relevant to practical engineering problems where objective values
 may be obtained from physical measurements or simulation procedures. For
-example, parameter identification for electric vehicle batteries, finite-element
-model updating, robotic calibration, and power-system monitoring can involve
-measurements affected by environmental conditions, sensor uncertainty, or other
-sources of variation. In such settings, treating every observed fitness
-difference as an exact indication of solution quality can lead to unreliable
-search decisions.
+example, battery state estimation and structural model updating involve
+measurements affected by uncertainty \cite{Plett2004,Mottershead1993}.
+In measurement-based optimization, treating every observed fitness difference
+as an exact indication of solution quality can lead to unreliable search
+decisions.
 
 Common approaches to noisy optimization include repeated evaluations, sample
-averaging, larger populations, or modifications to the selection mechanism.
+averaging, larger populations, or modifications to the selection mechanism
+\cite{Jin2005,Hansen2009,Arnold2003}.
 These approaches can reduce the influence of individual noisy observations, but
-they may also increase the number of objective evaluations required. This
-motivates the study of optimization heuristics that account for uncertain
-fitness information in their search behavior.
+they may also increase the number of objective evaluations required. Designing
+effective optimization heuristics under noise therefore involves balancing
+the reliability of fitness information with the available evaluation budget.
 
 %-------------------------------------------------------------------------------
 \section{Automated Algorithm Design with Large Language Models}
@@ -95,15 +95,15 @@ Developing optimization heuristics involves selecting suitable search
 mechanisms, combining them into a working procedure, and evaluating the
 resulting algorithm on representative problems. These decisions may need to be
 revisited when the problem characteristics change. Automated Algorithm Design
-seeks to automate parts of this process by allowing algorithms or algorithmic
-components to be constructed through computational search
-\cite{Burke2013, vanRijn2016}.
+seeks to automate parts of this process by treating the construction of
+algorithms or algorithmic components as a computational search problem
+\cite{Burke2013,vanRijn2016}.
 
 Early AAD and hyper-heuristic approaches often relied on predefined components
 or grammar-based representations from which candidate algorithms could be
 assembled. While such approaches can explore large spaces of algorithmic
-configurations, the search space is ultimately constrained by the components and
-representations provided by the designer.
+configurations, the available designs remain constrained by the components
+and representations provided by the designer.
 
 Large Language Models provide an alternative way of generating algorithmic
 candidates. Because LLMs can generate source code, they can be used to propose
@@ -116,47 +116,43 @@ search and evaluation processes for automated algorithm discovery.
 In this setting, algorithm generation becomes a feedback-driven process. A model
 proposes an algorithm, the generated program is executed and evaluated, and
 information about its performance can be used to guide subsequent generations.
-Because generated algorithms are assessed through benchmark runs,
-stochastic objective evaluations may also introduce uncertainty
-into the performance information available during synthesis.
+Stochastic objective evaluations can alter the search trajectory of a
+generated algorithm and, consequently, the solution it returns. This introduces
+variability into the assessment of candidate algorithms, even when their
+returned solutions are evaluated using the underlying clean objective.
 
-This raises an important question for LLM-based AAD: whether the ability to
-generate executable optimization heuristics also allows the synthesis process to
-produce heuristics that can operate effectively under noisy fitness evaluation.
+This raises the question of whether such a feedback-driven synthesis process
+can produce optimization heuristics that account for uncertainty in their
+search decisions.
 
 %-------------------------------------------------------------------------------
 \section{Research Gap}
 \label{sec:intro_gap}
 %-------------------------------------------------------------------------------
 
+Recent work has demonstrated the feasibility of using LLMs to generate and
+refine executable algorithms. LLaMEA, for example, evaluates generated
+metaheuristics on the noiseless BBOB suite \cite{LLaMEA2024}. However, the
+performance of LLM-generated continuous optimization heuristics under noisy
+objective evaluations remains less well characterized, particularly across
+different noise levels and in comparison with established optimization methods.
 
-Recent work has shown that LLMs can be incorporated into automated
-search processes to generate and refine executable algorithms.
-LLaMEA, for example, evaluates generated metaheuristics on the
-noiseless BBOB suite \cite{LLaMEA2024}. However, the performance
-of LLM-generated continuous optimization heuristics under noisy
-objective evaluations remains less well characterized,
-particularly across different noise levels and in comparison
-with established optimization methods.
+To address this gap, this thesis uses the LLaMEA framework to investigate
+different language models and prompt configurations under controlled
+deterministic and stochastic fitness evaluation.
 
-To address this gap, this thesis uses the LLaMEA framework with
-locally executed models. Different model scales and prompt
-configurations are examined under controlled stochastic fitness
-evaluation.
-
-Figure~\ref{fig:intro_paradigm} summarizes the synthesis process. An LLM
-generates candidate optimizers that are executed on benchmark functions with
-controlled fitness noise. Their assessed performance and execution feedback are
-then used to guide subsequent generations.
+Figure~\ref{fig:intro_paradigm} summarizes the synthesis process and illustrates
+how candidate generation, execution, and performance assessment form a
+feedback-driven search for effective optimization algorithms.
 
 \begin{figure}[htbp]
     \centering
     \input{figures/paradigm_figure}
     \caption[Closed-loop automated algorithm design]{
         \textbf{Closed-loop automated algorithm design.}
-        An LLM generates candidate optimizers that are executed using noisy
-        objective evaluations. Their assessed performance and execution
-        feedback guide subsequent generations.
+        An LLM generates candidate optimizers that are executed under
+        specified fitness conditions. Their assessed performance and
+        execution feedback guide subsequent generations.
     }
     \label{fig:intro_paradigm}
 \end{figure}
@@ -190,20 +186,19 @@ optimization heuristics that are resilient to noise?}
 
 The second objective is to investigate whether LLM-based algorithm synthesis can
 produce heuristics that perform effectively when fitness evaluations are noisy.
-Rather than manually introducing noise-specific mechanisms into an optimizer,
+Rather than manually prescribing the implementation of noise-handling mechanisms,
 the study examines whether useful search behavior can emerge through the
 automated synthesis process.
 
 \subsection*{Research Question 3}
 
-\textit{How robust are LLM-generated heuristics across different noise
-conditions compared with established optimization methods?}
+\textit{How do LLM-generated optimization heuristics perform compared
+with established optimization methods under different noise conditions?}
 
 The third objective is to evaluate the generated heuristics relative to
-established continuous optimization methods. The comparison considers different
-problem dimensions and noise conditions in order to characterize how the
-performance of generated and conventional algorithms changes as the evaluation
-becomes increasingly uncertain.
+established continuous optimization methods through independent benchmarking.
+The comparison examines how their performance varies with noise intensity,
+problem dimensionality, and the characteristics of the optimization landscape.
 
 %-------------------------------------------------------------------------------
 \section{Contributions}
@@ -215,23 +210,23 @@ This thesis makes three main contributions.
 \begin{enumerate}
 
     \item \textbf{Controlled stochastic evaluation framework:}
-    A controlled evaluation framework is developed for studying continuous
+    An evaluation framework is developed for studying continuous
     black-box optimization under stochastic fitness. The framework introduces
     controlled fitness noise into benchmark evaluations while retaining the
     clean objective information required for diagnostic analysis.
 
     \item \textbf{LLM-based algorithm synthesis under stochastic evaluation:}
-    An empirical study is conducted using the LLaMEA automated algorithm-design
-    framework with locally executed models. Different model scales and prompt
-    configurations are investigated to examine the behavior of the synthesis
-    process under noisy fitness evaluation.
+    The LLaMEA automated algorithm-design framework is adapted for algorithm
+    synthesis under stochastic fitness evaluation. An empirical study examines
+    how different language models and prompt configurations influence the
+    synthesis process under these conditions.
 
     \item \textbf{Comparative evaluation of generated heuristics:}
-    The generated heuristics are evaluated alongside established optimization
-    methods across different continuous benchmark problems, dimensions, and
-    noise conditions. The resulting measurements provide an empirical basis for
-    assessing the behavior of LLM-generated heuristics relative to conventional
-    optimization approaches.
+    The generated heuristics are independently benchmarked alongside established
+    optimization methods across different continuous benchmark problems,
+    dimensions, and noise conditions. The resulting measurements provide an
+    empirical basis for assessing the search performance of LLM-generated
+    heuristics relative to conventional optimization approaches.
 
 \end{enumerate}
 
@@ -241,56 +236,26 @@ This thesis makes three main contributions.
 %-------------------------------------------------------------------------------
 
 The experimental scope of this thesis is limited to single-objective
-continuous black-box optimization with enforced box bounds. The evaluation
-uses selected functions from the continuous BBOB benchmark suite and considers
-problem dimensions of $D \in \{2,10,50\}$. Fitness noise is introduced at
-the objective-evaluation level in a controlled manner to study the behavior
-of optimization methods under different levels of stochastic evaluation.
+continuous black-box optimization with box constraints. The main investigation
+uses five functions from the continuous BBOB benchmark suite and considers
+problem dimensions of $D \in \{2,10,50\}$. An extended investigation covers
+the complete BBOB suite under a selected experimental configuration.
+Fitness noise is introduced at the objective-evaluation level to study
+optimization performance under different levels of stochastic evaluation.
 
-The automated algorithm-design experiments use the LLaMEA framework with locally
-executed models. The study focuses on the selected model configurations,
+The automated algorithm-design experiments use five language models within
+the LLaMEA framework. The study focuses on the selected model configurations,
 benchmark problems, and noise conditions rather than attempting to characterize
 all LLMs or all forms of automated algorithm design.
 
+Generated optimizers are synthesized for specific problem configurations and
+independently benchmarked on instances not used during synthesis. Comparisons
+across noise levels therefore assess separately synthesized optimizers rather
+than the robustness of a fixed generated optimizer under changing noise
+conditions.
+
 Other settings, including discrete optimization, additional constraints
-beyond the enforced box bounds, multi-objective optimization, alternative
-classes of evaluation noise, and other LLM families, are outside the scope
-of this work. The selected benchmark
-functions and experimental conditions are intended to provide a controlled basis
-for comparison and do not represent the full range of practical optimization
-problems.
-
-% %-------------------------------------------------------------------------------
-% \section{Thesis Outline}
-% \label{sec:intro_outline}
-% %-------------------------------------------------------------------------------
-
-% The remainder of this thesis is structured as follows.
-
-% \textbf{Chapter~\ref{chap:background} (Background and Related Work)}
-% introduces the concepts required for the study. It covers continuous black-box
-% optimization, benchmark functions, fitness noise, classical optimization
-% methods, Automated Algorithm Design, evolutionary search, and LLM-based
-% algorithm synthesis.
-
-% \textbf{Chapter~\ref{chap:methodology} (Methodology)} describes the
-% methodology developed for evaluating and synthesizing optimization heuristics
-% under stochastic fitness. It presents the evaluation framework, noise model,
-% execution environment, evolutionary synthesis process, and prompt
-% configurations.
-
-% \textbf{Chapter~\ref{chap:setup} (Experimental Design)} defines the
-% experimental configuration used to answer the research questions. It describes
-% the benchmark functions, model configurations, problem dimensions, noise
-% levels, evaluation budgets, independent runs, baseline algorithms, and
-% performance measures.
-
-% \textbf{Chapter~\ref{chap:results} (Results)} presents the experimental
-% results. The analysis examines the performance of LLM-generated heuristics
-% across prompt configurations, problem dimensions, and noise conditions and
-% compares them with established optimization methods.
-
-% \textbf{Chapter~\ref{chap:discussion} (Discussion and Conclusion)} interprets
-% the results in relation to the research questions, discusses the limitations
-% of the study, and summarizes the main conclusions and directions for future
-% work.
+beyond box constraints, multi-objective optimization, and alternative noise
+models, are outside the scope of the experimental investigation. The benchmark
+functions and experimental conditions provide a controlled basis for comparison
+and do not represent the full range of practical optimization problems.
