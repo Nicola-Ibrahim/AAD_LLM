@@ -1315,10 +1315,7 @@ Champions and reference optimizers receive the same objective-evaluation
 budget within each comparison. Matching evaluation budgets is important
 for interpreting optimizer comparisons \cite{Beiranvand2017,MoreWild2009}.
 The benchmark wrapper prevents further objective evaluations once the
-budget is exhausted, although optimizers may terminate earlier. Execution-time
-limits varied across the historical benchmark runs, as some trials were run
-without a timeout. This distinction between evaluation budget and runtime
-limit is relevant when interpreting the results.
+budget is exhausted, although optimizers may terminate earlier.
 
 Benchmarking evaluates the fixed champions and reference optimizers on
 selected functions, dimensions, and noise conditions. For each comparison,
@@ -1359,9 +1356,9 @@ gap is defined as
 where $\Delta f_{r,j}$ is the recorded clean optimality gap at
 evaluation $j$, measured relative to $f_r^*$. If no observation has been
 recorded, $g_r(b)=\infty$. The best recorded gap is carried forward between
-observations and after termination. Recorded progress is retained even
-when a trial fails; a documented failure without recorded observations
-contributes infinite gaps and remains in the target-attainment denominator.
+observations and after termination. Recorded progress is retained even when a trial fails. A documented
+zero-evaluation failure contributes infinite gaps throughout and remains
+in the target-attainment denominator..
 
 This definition follows the fixed-budget performance perspective
 of IOHprofiler and IOHanalyzer
@@ -1377,8 +1374,9 @@ evaluation count. A falling curve indicates progress, while a flat region
 indicates no further recorded improvement. The shaded band represents
 variation in outcomes rather than a confidence interval. Since convergence measures the gap
 directly, it can distinguish performance even when no trial reaches a
-specified accuracy threshold. A positive display floor is used for
-near-zero gaps on logarithmic axes, without changing the underlying gaps.
+specified accuracy threshold. For logarithmic visualization, near-zero gaps are displayed at a
+positive floor and non-finite summary values are omitted, without
+altering the underlying numerical results.
 
 The empirical cumulative distribution function (ECDF) answers how many
 accuracy targets are attained within a given number of evaluations.
